@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import {
   agentSseEventSchema,
+  authTokensResponseSchema,
+  createAgentRunRequestSchema,
   mapTransactionDtoToModel,
   transactionDtoSchema,
   transactionPagedResponseSchema,
+  transactionsQuerySchema,
 } from "./index.js";
 
 describe("shared contracts", () => {
@@ -48,5 +51,37 @@ describe("shared contracts", () => {
       },
     });
     expect(event.type).toBe("artifact.created");
+  });
+
+  it("validates auth tokens, transactions query defaults, and agent run prompt", () => {
+    const query = transactionsQuerySchema.parse({});
+    expect(query.page).toBe(1);
+    expect(query.pageSize).toBe(25);
+    expect(query.sortBy).toBe("occurredAt");
+    expect(query.sortDir).toBe("desc");
+
+    const runReq = createAgentRunRequestSchema.parse({ prompt: "  Почему выросли отказы?  " });
+    expect(runReq.prompt).toBe("Почему выросли отказы?");
+
+    const auth = authTokensResponseSchema.parse({
+      accessToken: "jwt-access",
+      refreshToken: "jwt-refresh",
+      expiresInSec: 900,
+      user: {
+        id: "11111111-1111-4111-8111-111111111111",
+        email: "owner@finops.dev",
+        fullName: "Demo Owner",
+        memberships: [
+          {
+            workspaceId: "22222222-2222-4222-8222-222222222222",
+            workspaceName: "Acme SaaS",
+            workspaceSlug: "acme-saas",
+            role: "OWNER",
+            dailyAiQuota: 50,
+          },
+        ],
+      },
+    });
+    expect(auth.user.memberships[0]?.role).toBe("OWNER");
   });
 });

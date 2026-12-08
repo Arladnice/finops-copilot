@@ -18,3 +18,29 @@ export interface LlmTurnResult {
   toolCalls: LlmToolCall[];
   totalTokens: number;
 }
+
+export type LlmChatMessage =
+  | {
+      role: "system" | "user";
+      content: string;
+    }
+  | {
+      role: "assistant";
+      content: string | null;
+      toolCalls?: LlmToolCall[];
+    }
+  | {
+      role: "tool";
+      toolCallId: string;
+      toolName: string;
+      content: string;
+    };
+
+export interface LlmToolDefinition {
+  type: "function";
+  function: {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+  };
+}

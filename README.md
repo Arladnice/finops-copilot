@@ -21,9 +21,21 @@ Copy-Item .env.example .env
 # 3. Инфраструктура (PostgreSQL pgvector + Redis)
 docker compose up -d postgres redis
 
-# 4. Запуск в режиме разработки
+# 4. Миграции Prisma и seed на 52 000+ транзакций
+pnpm --filter @finops/api prisma:deploy
+pnpm --filter @finops/api prisma:seed
+
+# 5. Запуск в режиме разработки
 pnpm dev
 ```
+
+### Демо-аккаунты (после `prisma:seed`)
+
+Пароль для всех демо-пользователей: `FinopsDemo123!`
+
+- `owner@finops.dev` — `OWNER` (полный доступ, аудит, запуск AI-расследований)
+- `analyst@finops.dev` — `ANALYST` (аналитика, аудит, запуск и отмена AI-агента)
+- `viewer@finops.dev` — `VIEWER` (только чтение аналитики и транзакций; `POST /runs` вернёт `403`)
 
 ### Локальный LLM на RTX 5070 Ti / бесплатный облачный провайдер
 

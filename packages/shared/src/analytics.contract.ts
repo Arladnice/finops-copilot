@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { createPagedResponseSchema } from "./common.contract.js";
+import { createPagedResponseSchema, paginationQuerySchema } from "./common.contract.js";
 
 export const transactionStatusSchema = z.enum(["PAID", "FAILED", "REFUNDED"]);
 export type TransactionStatus = z.infer<typeof transactionStatusSchema>;
@@ -50,6 +50,24 @@ export function mapTransactionDtoToModel(dto: TransactionDto): TransactionModel 
 export const transactionPagedResponseSchema = createPagedResponseSchema(transactionDtoSchema);
 export type TransactionPagedResponse = z.infer<typeof transactionPagedResponseSchema>;
 
+export const transactionSortBySchema = z.enum(["occurredAt", "amountCents", "status"]);
+export type TransactionSortBy = z.infer<typeof transactionSortBySchema>;
+
+export const transactionsQuerySchema = paginationQuerySchema.extend({
+  sortBy: transactionSortBySchema.default("occurredAt"),
+  status: transactionStatusSchema.optional(),
+  segment: customerSegmentSchema.optional(),
+  search: z.string().trim().max(100).optional(),
+  periodDays: z.coerce.number().int().min(1).max(365).optional(),
+});
+export type TransactionsQuery = z.infer<typeof transactionsQuerySchema>;
+
+export const kpiQuerySchema = z.object({
+  periodDays: z.coerce.number().int().min(1).max(365).default(30),
+  segment: customerSegmentSchema.optional(),
+});
+export type KpiQuery = z.infer<typeof kpiQuerySchema>;
+
 export const kpiSummarySchema = z.object({
   grossVolumeCents: z.number().int(),
   netRevenueCents: z.number().int(),
@@ -58,3 +76,63 @@ export const kpiSummarySchema = z.object({
   periodDays: z.number().int().positive(),
 });
 export type KpiSummary = z.infer<typeof kpiSummarySchema>;
+
+export const timeseriesPointSchema = z.object({
+  date: z.string(),
+  paidCents: z.number().int(),
+  failedCount: z.number().int().nonnegative(),
+  refundedCount: z.number().int().nonnegative(),
+  totalCount: z.number().int().nonnegative(),
+});
+export type TimeseriesPoint = z.infer<typeof timeseriesPointSchema>;
+
+export const timeseriesResponseSchema = z.object({
+  periodDays: z.number().int().positive(),
+  segment: customerSegmentSchema.nullable(),
+  points: z.array(timeseriesPointSchema),
+});
+export type TimeseriesResponse = z.infer<typeof timeseriesResponseSchema>;
+
+export const anomalyMetricSchema = z.enum(["failed_rate", "refund_rate", "revenue_drop"]);
+export type AnomalyMetric = z.infer<typeof anomalyMetricSchema>;
+
+export const anomalySeveritySchema = z.enum(["low", "medium", "high"]);
+export type AnomalySeverity = z.infer<typeof anomalySeveritySchema>;
+
+export const anomaliesQuerySchema = z.object({
+  lookbackDays: z.coerce.number().int().min(7).max(90).default(14),
+});
+export type AnomaliesQuery = z.infer<typeof anomaliesQuerySchema>;
+
+export const anomalyItemSchema = z.object({
+  date: z.string(),
+  metric: anomalyMetricSchema,
+  segment: customerSegmentSchema.nullable(),
+  failureCode: z.string().nullable(),
+  currentValue: z.number(),
+  baselineValue: z.number(),
+  zScore: z.number(),
+  severity: anomalySeveritySchema,
+  description: z.string(),
+});
+export type AnomalyItem = z.infer<typeof anomalyItemSchema>;
+
+export const anomaliesResponseSchema = z.object({
+  lookbackDays: z.number().int().positive(),
+  anomalies: z.array(anomalyItemSchema),
+});
+export type AnomaliesResponse = z.infer<typeof anomaliesResponseSchema>;
+
+export const auditLogDtoSchema = z.object({
+  id: z.string().uuid(),
+  workspaceId: z.string().uuid(),
+  userId: z.string().uuid().nullable(),
+  userEmail: z.string().nullable(),
+  action: z.string(),
+  metaJson: z.unknown().nullable(),
+  createdAt: z.string(),
+});
+export type AuditLogDto = z.infer<typeof auditLogDtoSchema>;
+
+export const auditLogPagedResponseSchema = createPagedResponseSchema(auditLogDtoSchema);
+export type AuditLogPagedResponse = z.infer<typeof auditLogPagedResponseSchema>;

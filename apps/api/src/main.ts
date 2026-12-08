@@ -3,17 +3,21 @@ import "reflect-metadata";
 import { NestFactory } from "@nestjs/core";
 
 import { AppModule } from "./app.module.js";
+import { getApiEnv, loadMonorepoEnv } from "./common/env.js";
+
+loadMonorepoEnv();
 
 async function bootstrap() {
+  const env = getApiEnv();
   const app = await NestFactory.create(AppModule);
   app.setGlobalPrefix("api");
   app.enableCors({
-    origin: process.env.CORS_ORIGIN ?? "http://localhost:3000",
+    origin: env.corsOrigin,
     credentials: true,
   });
 
-  const port = Number(process.env.API_PORT ?? 4000);
-  await app.listen(port);
+  await app.listen(env.port);
+  console.info(`[api] FinOps Copilot API listening on http://localhost:${env.port}/api`);
 }
 
 void bootstrap();
