@@ -30,8 +30,8 @@ jobs:
       - name: Lint
         run: pnpm lint
 
-      - name: Architecture checks (FSD & dependencies)
-        run: pnpm fsd && pnpm check:deps
+      - name: Architecture checks (dependencies & boundaries)
+        run: pnpm check:deps
 
       - name: Unit tests
         run: pnpm test

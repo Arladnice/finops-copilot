@@ -19,9 +19,6 @@
       "dependsOn": ["^build"],
       "outputs": ["coverage/**"]
     },
-    "fsd": {
-      "cache": false
-    },
     "check:deps": {
       "cache": false
     }

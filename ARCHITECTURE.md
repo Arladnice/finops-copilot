@@ -5,10 +5,9 @@
 ```text
 finops-copilot/
 ├── apps/
-│   ├── web/                    # Next.js App Router + FSD
-│   │   ├── app/                # Тонкий слой маршрутизации Next.js (App Router)
-│   │   ├── src/fsd/
-│   │   │   ├── pages/          # Страницы (композиция виджетов)
+│   ├── web/                    # Next.js App Router + модульные слои
+│   │   ├── app/                # Маршруты, Server Components и композиция страниц (App Router)
+│   │   ├── src/
 │   │   │   ├── widgets/        # Крупные UI-блоки (KPI-панель, Copilot, таблица)
 │   │   │   ├── features/       # Пользовательские сценарии и мутации
 │   │   │   ├── entities/       # Доменные сущности, query-хуки, ACL-мапперы
@@ -40,6 +39,6 @@ finops-copilot/
 
 ## 3. Архитектурные границы и контроль качества
 
-- **FSD + Dependency Cruiser + Steiger (`apps/web`)**: запрет циклических импортов и нарушений иерархии слоёв (`shared <- entities <- features <- widgets <- views`).
+- **Dependency Cruiser + ESLint Boundaries (`apps/web`)**: запрет циклических импортов и нарушений направленных зависимостей слоёв (`shared <- entities <- features <- widgets <- app`).
 - **ACL + Zod (`packages/shared` и `entities/*/model`)**: все контракты API, SSE-событий и ответов агента валидируются схемами `Zod` и маппятся в доменные модели.
 - **Git-хуки (Husky + Commitlint + lint-staged)**: Russian Conventional Commits (`<type>(<scope>): <Описание>`), автоматический ESLint и Prettier перед коммитом.

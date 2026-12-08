@@ -14,12 +14,11 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      "@": path.resolve(import.meta.dirname, "./src/fsd"),
-      "@pages": path.resolve(import.meta.dirname, "./src/fsd/pages"),
-      "@widgets": path.resolve(import.meta.dirname, "./src/fsd/widgets"),
-      "@features": path.resolve(import.meta.dirname, "./src/fsd/features"),
-      "@entities": path.resolve(import.meta.dirname, "./src/fsd/entities"),
-      "@shared": path.resolve(import.meta.dirname, "./src/fsd/shared"),
+      "@": path.resolve(import.meta.dirname, "./src"),
+      "@widgets": path.resolve(import.meta.dirname, "./src/widgets"),
+      "@features": path.resolve(import.meta.dirname, "./src/features"),
+      "@entities": path.resolve(import.meta.dirname, "./src/entities"),
+      "@shared": path.resolve(import.meta.dirname, "./src/shared"),
     },
   },
 });

@@ -110,7 +110,6 @@ export default [
         {
           groups: ["builtin", "external", "internal", ["parent", "sibling"], "index", "type"],
           pathGroups: [
-            { pattern: "@pages/**", group: "internal" },
             { pattern: "@widgets/**", group: "internal" },
             { pattern: "@features/**", group: "internal" },
             { pattern: "@entities/**", group: "internal" },
@@ -126,15 +125,15 @@ export default [
     },
   },
   {
-    files: ["src/**/*.{ts,tsx}"],
+    files: ["app/**/*.{ts,tsx}", "src/**/*.{ts,tsx}"],
     plugins: { boundaries: boundariesPlugin },
     settings: {
       "boundaries/elements": [
-        { type: "pages", pattern: "src/fsd/pages/**" },
-        { type: "widgets", pattern: "src/fsd/widgets/**" },
-        { type: "features", pattern: "src/fsd/features/**" },
-        { type: "entities", pattern: "src/fsd/entities/**" },
-        { type: "shared", pattern: "src/fsd/shared/**" },
+        { type: "app", pattern: "app/**" },
+        { type: "widgets", pattern: "src/widgets/**" },
+        { type: "features", pattern: "src/features/**" },
+        { type: "entities", pattern: "src/entities/**" },
+        { type: "shared", pattern: "src/shared/**" },
       ],
     },
     rules: {
@@ -144,7 +143,7 @@ export default [
           default: "disallow",
           rules: [
             {
-              from: { type: "pages" },
+              from: { type: "app" },
               allow: [
                 { to: { type: "widgets" } },
                 { to: { type: "features" } },

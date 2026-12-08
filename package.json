@@ -9,7 +9,6 @@
     "lint": "turbo lint",
     "typecheck": "turbo typecheck",
     "test": "turbo test",
-    "fsd": "pnpm --filter @finops/web fsd",
     "check:deps": "pnpm --filter @finops/web check:deps",
     "format": "prettier --write .",
     "prepare": "husky"

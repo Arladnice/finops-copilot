@@ -4,10 +4,10 @@ B2B SaaS-платформа продуктовой и финансовой ан�
 
 ## Стек
 
-- **Frontend (`apps/web`):** Next.js (App Router, SSR/RSC), React 19, TypeScript, Tailwind CSS, FSD (`src/fsd/{pages,widgets,features,entities,shared}`).
+- **Frontend (`apps/web`):** Next.js (App Router, SSR/RSC), React 19, TypeScript, Tailwind CSS, модульная структура (`app/` + `src/{widgets,features,entities,shared}`).
 - **Backend (`apps/api`):** NestJS, Prisma + PostgreSQL (`pgvector`), Redis (`BullMQ`), нативный `@Sse()` стриминг.
 - **Shared (`packages/shared`):** общие `Zod`-контракты, ACL-мапперы, схемы SSE-событий и параметров AI-инструментов.
-- **Качество и тесты:** type-aware ESLint, Prettier, Husky + Commitlint (Russian Conventional Commits), Steiger (FSD), Dependency Cruiser, Vitest, Playwright (`@smoke`, `@critical`, `@regression`).
+- **Качество и тесты:** type-aware ESLint (`boundaries` + `naming-convention`), Prettier, Husky + Commitlint (Russian Conventional Commits), Dependency Cruiser, Vitest, Playwright (`@smoke`, `@critical`, `@regression`).
 
 ## Быстрый старт
 
