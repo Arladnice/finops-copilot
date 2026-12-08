@@ -1,0 +1,246 @@
+"use client";
+
+import { useId, useState } from "react";
+
+export interface ChartSeriesPoint {
+  label: string;
+  value: number;
+  hint?: string;
+}
+
+interface AnalyticsChartProps {
+  title?: string;
+  chartType: "line" | "bar";
+  series: ChartSeriesPoint[];
+  valueFormatter?: (value: number) => string;
+  height?: number;
+  accentColor?: "sky" | "rose" | "emerald";
+}
+
+const ACCENT_PALETTE = {
+  sky: {
+    stroke: "#38bdf8",
+    fillStart: "rgba(56, 189, 248, 0.32)",
+    fillEnd: "rgba(56, 189, 248, 0.02)",
+    bar: "#0ea5e9",
+  },
+  rose: {
+    stroke: "#fb7185",
+    fillStart: "rgba(251, 113, 133, 0.32)",
+    fillEnd: "rgba(251, 113, 133, 0.02)",
+    bar: "#f43f5e",
+  },
+  emerald: {
+    stroke: "#34d399",
+    fillStart: "rgba(52, 211, 153, 0.32)",
+    fillEnd: "rgba(52, 211, 153, 0.02)",
+    bar: "#10b981",
+  },
+};
+
+interface ChartCoordinate {
+  x: number;
+  y: number;
+  point: ChartSeriesPoint;
+}
+
+function buildChartGeometry(series: ChartSeriesPoint[], width: number, height: number) {
+  const padX = 28;
+  const padTop = 18;
+  const padBottom = 28;
+  const innerWidth = width - padX * 2;
+  const innerHeight = height - padTop - padBottom;
+
+  let maxVal = 0;
+  for (const pt of series) {
+    if (pt.value > maxVal) maxVal = pt.value;
+  }
+  const safeMax = maxVal > 0 ? maxVal * 1.12 : 1;
+
+  const coordinates: ChartCoordinate[] = series.map((pt, index) => ({
+    x: series.length === 1 ? padX + innerWidth / 2 : padX + (index / Math.max(series.length - 1, 1)) * innerWidth,
+    y: padTop + innerHeight - (pt.value / safeMax) * innerHeight,
+    point: pt,
+  }));
+
+  const linePath = coordinates
+    .map((c, idx) => `${idx === 0 ? "M" : "L"} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`)
+    .join(" ");
+  const firstCoord = coordinates[0];
+  const lastCoord = coordinates[coordinates.length - 1];
+  const areaPath =
+    firstCoord && lastCoord
+      ? `${linePath} L ${lastCoord.x.toFixed(1)} ${(padTop + innerHeight).toFixed(1)} L ${firstCoord.x.toFixed(1)} ${(padTop + innerHeight).toFixed(1)} Z`
+      : "";
+
+  return { padX, padTop, innerWidth, innerHeight, safeMax, coordinates, linePath, areaPath };
+}
+
+function ChartHeader({
+  title,
+  activeCoord,
+  valueFormatter,
+}: {
+  title?: string;
+  activeCoord: ChartCoordinate | null;
+  valueFormatter: (value: number) => string;
+}) {
+  if (!title && !activeCoord) {
+    return null;
+  }
+
+  return (
+    <div className="flex items-center justify-between gap-2 text-xs">
+      <span className="font-medium text-slate-300">{title ?? ""}</span>
+      {activeCoord ? (
+        <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-[11px] text-slate-200">
+          {activeCoord.point.label}: {valueFormatter(activeCoord.point.value)}
+          {activeCoord.point.hint ? ` · ${activeCoord.point.hint}` : ""}
+        </span>
+      ) : (
+        <span className="text-[11px] text-slate-500">Наведите на точку для деталей</span>
+      )}
+    </div>
+  );
+}
+
+export function AnalyticsChart({
+  title,
+  chartType,
+  series,
+  valueFormatter = (v) => String(v),
+  height = 200,
+  accentColor = "sky",
+}: AnalyticsChartProps) {
+  const gradientId = useId();
+  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+
+  if (series.length === 0) {
+    return (
+      <div className="flex h-40 items-center justify-center rounded-lg border border-slate-800 bg-slate-950/60 text-xs text-slate-500">
+        Нет данных для отображения графика
+      </div>
+    );
+  }
+
+  const width = 640;
+  const geometry = buildChartGeometry(series, width, height);
+  const palette = ACCENT_PALETTE[accentColor];
+  const activeCoord = hoveredIndex !== null ? (geometry.coordinates[hoveredIndex] ?? null) : null;
+  const barWidth = Math.max(8, Math.min(36, (geometry.innerWidth / series.length) * 0.62));
+  const labelStride = series.length > 10 ? Math.ceil(series.length / 6) : 1;
+
+  return (
+    <div className="space-y-2">
+      <ChartHeader title={title} activeCoord={activeCoord} valueFormatter={valueFormatter} />
+
+      <div className="relative w-full overflow-hidden rounded-lg border border-slate-800/80 bg-slate-950/60 p-2">
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          className="h-auto w-full select-none"
+          role="img"
+          aria-label={title ?? "График"}
+        >
+          <defs>
+            <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={palette.fillStart} />
+              <stop offset="100%" stopColor={palette.fillEnd} />
+            </linearGradient>
+          </defs>
+
+          {[0.25, 0.5, 0.75, 1].map((ratio) => {
+            const yPos = geometry.padTop + geometry.innerHeight * (1 - ratio);
+            return (
+              <line
+                key={ratio}
+                x1={geometry.padX}
+                y1={yPos}
+                x2={width - geometry.padX}
+                y2={yPos}
+                stroke="rgba(148, 163, 184, 0.12)"
+                strokeDasharray="3 3"
+              />
+            );
+          })}
+
+          {chartType === "line" ? (
+            <>
+              <path d={geometry.areaPath} fill={`url(#${gradientId})`} />
+              <path d={geometry.linePath} fill="none" stroke={palette.stroke} strokeWidth="2.5" strokeLinecap="round" />
+              {geometry.coordinates.map((c, idx) => {
+                const isHovered = hoveredIndex === idx;
+                return (
+                  <g key={`${c.point.label}-${c.x.toFixed(1)}`}>
+                    <circle
+                      cx={c.x}
+                      cy={c.y}
+                      r={isHovered ? 5 : 3}
+                      fill={isHovered ? "#f8fafc" : palette.stroke}
+                      stroke={palette.stroke}
+                      strokeWidth={isHovered ? 2 : 0}
+                    />
+                    <rect
+                      x={c.x - Math.max(10, geometry.innerWidth / series.length / 2)}
+                      y={geometry.padTop}
+                      width={Math.max(20, geometry.innerWidth / series.length)}
+                      height={geometry.innerHeight}
+                      fill="transparent"
+                      onMouseEnter={() => setHoveredIndex(idx)}
+                      onMouseLeave={() => setHoveredIndex(null)}
+                    />
+                  </g>
+                );
+              })}
+            </>
+          ) : (
+            geometry.coordinates.map((c, idx) => {
+              const slotWidth = geometry.innerWidth / series.length;
+              const barX = geometry.padX + idx * slotWidth + (slotWidth - barWidth) / 2;
+              const barHeight = Math.max(2, (c.point.value / geometry.safeMax) * geometry.innerHeight);
+              const barY = geometry.padTop + geometry.innerHeight - barHeight;
+              return (
+                <g
+                  key={`${c.point.label}-${c.x.toFixed(1)}`}
+                  onMouseEnter={() => setHoveredIndex(idx)}
+                  onMouseLeave={() => setHoveredIndex(null)}
+                >
+                  <rect
+                    x={barX}
+                    y={barY}
+                    width={barWidth}
+                    height={barHeight}
+                    rx={4}
+                    fill={palette.bar}
+                    opacity={hoveredIndex === idx ? 1 : 0.8}
+                  />
+                </g>
+              );
+            })
+          )}
+
+          {geometry.coordinates.map((c, idx) => {
+            if (idx % labelStride !== 0 && idx !== geometry.coordinates.length - 1) {
+              return null;
+            }
+            const slotCenter =
+              chartType === "bar"
+                ? geometry.padX + idx * (geometry.innerWidth / series.length) + geometry.innerWidth / series.length / 2
+                : c.x;
+            return (
+              <text
+                key={`lbl-${c.point.label}-${c.x.toFixed(1)}`}
+                x={slotCenter}
+                y={height - 8}
+                textAnchor="middle"
+                fill="#64748b"
+                fontSize="10"
+              >
+                {c.point.label.slice(0, 10)}
+              </text>
+            );
+          })}
+        </svg>
+      </div>
+    </div>
+  );
+}
