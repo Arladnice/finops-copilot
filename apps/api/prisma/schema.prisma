@@ -1,0 +1,169 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [vector]
+}
+
+enum WorkspaceRole {
+  OWNER
+  ANALYST
+  VIEWER
+}
+
+enum CustomerSegment {
+  ENTERPRISE
+  SMB
+  SELF_SERVE
+}
+
+enum TransactionStatus {
+  PAID
+  FAILED
+  REFUNDED
+}
+
+enum AgentRunStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  CANCELLED
+  FAILED
+}
+
+model Workspace {
+  id           String        @id @default(uuid())
+  name         String
+  slug         String        @unique
+  dailyAiQuota Int           @default(20)
+  createdAt    DateTime      @default(now())
+  memberships  Membership[]
+  customers    Customer[]
+  transactions Transaction[]
+  runbooks     RunbookChunk[]
+  agentRuns    AgentRun[]
+  auditLogs    AuditLog[]
+}
+
+model User {
+  id           String       @id @default(uuid())
+  email        String       @unique
+  passwordHash String
+  fullName     String
+  createdAt    DateTime     @default(now())
+  memberships  Membership[]
+  agentRuns    AgentRun[]
+  auditLogs    AuditLog[]
+}
+
+model Membership {
+  id          String        @id @default(uuid())
+  workspaceId String
+  userId      String
+  role        WorkspaceRole @default(VIEWER)
+  createdAt   DateTime      @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId])
+  @@index([userId])
+}
+
+model Customer {
+  id           String          @id @default(uuid())
+  workspaceId  String
+  name         String
+  segment      CustomerSegment
+  country      String
+  planName     String
+  createdAt    DateTime        @default(now())
+  transactions Transaction[]
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, segment])
+}
+
+model Transaction {
+  id          String            @id @default(uuid())
+  workspaceId String
+  customerId  String
+  amountCents Int
+  currency    String            @default("USD")
+  status      TransactionStatus
+  failureCode String?
+  occurredAt  DateTime
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  customer  Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, occurredAt(sort: Desc)])
+  @@index([workspaceId, status, occurredAt(sort: Desc)])
+  @@index([customerId, occurredAt(sort: Desc)])
+}
+
+model RunbookChunk {
+  id          String                       @id @default(uuid())
+  workspaceId String
+  title       String
+  content     String
+  embedding   Unsupported("vector(1536)")?
+  createdAt   DateTime                     @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+}
+
+model AgentRun {
+  id          String         @id @default(uuid())
+  workspaceId String
+  userId      String
+  prompt      String
+  status      AgentRunStatus @default(QUEUED)
+  totalTokens Int            @default(0)
+  durationMs  Int            @default(0)
+  summary     String?
+  createdAt   DateTime       @default(now())
+  finishedAt  DateTime?
+
+  workspace Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  steps     AgentStep[]
+
+  @@index([workspaceId, createdAt(sort: Desc)])
+}
+
+model AgentStep {
+  id         String   @id @default(uuid())
+  runId      String
+  stepIndex  Int
+  toolName   String?
+  inputJson  Json?
+  outputJson Json?
+  durationMs Int      @default(0)
+  createdAt  DateTime @default(now())
+
+  run AgentRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId, stepIndex])
+}
+
+model AuditLog {
+  id          String   @id @default(uuid())
+  workspaceId String
+  userId      String?
+  action      String
+  metaJson    Json?
+  createdAt   DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, createdAt(sort: Desc)])
+}

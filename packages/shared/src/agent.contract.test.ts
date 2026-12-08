@@ -1,0 +1,52 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  agentSseEventSchema,
+  mapTransactionDtoToModel,
+  transactionDtoSchema,
+  transactionPagedResponseSchema,
+} from "./index.js";
+
+describe("shared contracts", () => {
+  it("maps transaction DTO to domain model via ACL", () => {
+    const dto = transactionDtoSchema.parse({
+      id: "11111111-1111-4111-8111-111111111111",
+      customer_id: "22222222-2222-4222-8222-222222222222",
+      customer_name: "Acme Corp",
+      segment: "ENTERPRISE",
+      amount_cents: 125000,
+      currency: "USD",
+      status: "PAID",
+      failure_code: null,
+      occurred_at: "2026-12-01T10:00:00.000Z",
+    });
+
+    const model = mapTransactionDtoToModel(dto);
+    expect(model.amount).toBe(1250);
+    expect(model.customerName).toBe("Acme Corp");
+    expect(model.occurredAt).toBeInstanceOf(Date);
+  });
+
+  it("validates paginated response and SSE widget artifacts", () => {
+    const paged = transactionPagedResponseSchema.parse({
+      items: [],
+      total: 0,
+      page: 1,
+      pageSize: 25,
+      totalPages: 0,
+    });
+    expect(paged.pageSize).toBe(25);
+
+    const event = agentSseEventSchema.parse({
+      type: "artifact.created",
+      runId: "run-1",
+      widget: {
+        kind: "chart",
+        title: "Отказы по дням",
+        chartType: "line",
+        series: [{ label: "2026-12-01", value: 4.2 }],
+      },
+    });
+    expect(event.type).toBe("artifact.created");
+  });
+});

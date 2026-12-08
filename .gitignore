@@ -1,0 +1,45 @@
+# Dependencies
+node_modules
+.pnpm-store
+
+# Build outputs
+dist
+build
+.next
+out
+.turbo
+coverage
+*.tsbuildinfo
+next-env.d.ts
+
+# Logs & caches
+logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+.eslintcache
+/.cache
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# OS & Editors
+.DS_Store
+.idea
+.vscode/*
+!.vscode/extensions.json
+.cursor/
+.claude/
+.agent/
+.agents/
+.gemini/
+.qwen/
+
+# Testing & Playwright
+test-results/
+playwright-report/
+playwright/.cache/
+apps/web/tests/__snapshots__/
+*.lcov
