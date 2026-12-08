@@ -98,7 +98,7 @@ export function RevenueDashboard({
           </StatusBadge>
         </div>
 
-        <div className="flex-1 space-y-2.5 overflow-y-auto pr-1" style={{ maxHeight: "235px" }}>
+        <div className="flex-1 space-y-2.5 overflow-y-auto pr-2" style={{ maxHeight: "235px" }}>
           {anomalies.length === 0 ? (
             <div className="flex h-36 items-center justify-center rounded-xl border border-slate-800 bg-slate-950/60 text-xs text-slate-500">
               Статистических отклонений за 14 дней не найдено

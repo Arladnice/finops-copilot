@@ -122,7 +122,12 @@ export function TransactionsVirtualTable({
         cell: (info) => {
           const code = info.getValue();
           return code ? (
-            <code className="rounded bg-rose-950/60 px-1.5 py-0.5 font-mono text-[11px] text-rose-300">{code}</code>
+            <code
+              title={code}
+              className="block max-w-full truncate rounded bg-rose-950/60 px-1.5 py-0.5 font-mono text-[11px] text-rose-300"
+            >
+              {code}
+            </code>
           ) : (
             <span className="text-xs text-slate-600">—</span>
           );
@@ -209,16 +214,16 @@ export function TransactionsVirtualTable({
 
       <div
         ref={scrollContainerRef}
-        className="mt-4 h-[430px] overflow-auto rounded-xl border border-slate-800 bg-slate-950/60"
+        className="mt-4 h-[430px] overflow-x-auto overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/60"
       >
-        <table aria-label="Таблица транзакций" className="block w-full text-left">
-          <thead className="sticky top-0 z-10 block border-b border-slate-800 bg-slate-900/95">
-            <tr className="grid grid-cols-[118px_minmax(140px,1.2fr)_110px_105px_95px_150px] px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+        <table aria-label="Таблица транзакций" className="block w-full min-w-[590px] text-left">
+          <thead className="sticky top-0 z-10 block border-b border-slate-800 bg-slate-900/95 backdrop-blur">
+            <tr className="grid grid-cols-[92px_minmax(115px,1.2fr)_92px_82px_72px_minmax(125px,1fr)] gap-2 px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
               {table.getHeaderGroups()[0]?.headers.map((header) => {
                 const colId = header.column.id;
                 const isSortable = colId === "occurredAt" || colId === "amountCents" || colId === "status";
                 return (
-                  <th key={header.id} className="flex items-center gap-1 font-semibold">
+                  <th key={header.id} className="flex items-center gap-1 whitespace-nowrap font-semibold">
                     {isSortable ? (
                       <button
                         type="button"
@@ -258,10 +263,10 @@ export function TransactionsVirtualTable({
                       height: `${virtualRow.size}px`,
                       transform: `translateY(${virtualRow.start}px)`,
                     }}
-                    className="absolute top-0 left-0 grid w-full grid-cols-[118px_minmax(140px,1.2fr)_110px_105px_95px_150px] items-center border-b border-slate-900/80 px-3 text-xs transition hover:bg-slate-900/50"
+                    className="absolute top-0 left-0 grid w-full grid-cols-[92px_minmax(115px,1.2fr)_92px_82px_72px_minmax(125px,1fr)] items-center gap-2 border-b border-slate-900/80 px-3 text-xs transition hover:bg-slate-900/50"
                   >
                     {row.getVisibleCells().map((cell) => (
-                      <td key={cell.id} className="min-w-0 pr-2">
+                      <td key={cell.id} className="min-w-0">
                         {flexRender(cell.column.columnDef.cell, cell.getContext())}
                       </td>
                     ))}

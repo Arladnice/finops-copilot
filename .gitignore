@@ -11,6 +11,7 @@ out
 coverage
 *.tsbuildinfo
 next-env.d.ts
+apps/web/AGENTS.md
 
 # Logs & caches
 logs
