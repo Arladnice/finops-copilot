@@ -1,6 +1,6 @@
 FROM node:22-alpine AS base
 WORKDIR /app
-RUN corepack enable
+RUN apk add --no-cache openssl && corepack enable
 
 FROM base AS builder
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json ./
@@ -19,19 +19,25 @@ RUN pnpm --filter @finops/shared build \
 FROM node:22-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production
-RUN corepack enable
+RUN apk add --no-cache openssl wget && corepack enable
 
 COPY --from=builder /app/package.json /app/pnpm-workspace.yaml /app/pnpm-lock.yaml ./
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/packages/shared/package.json ./packages/shared/package.json
+COPY --from=builder /app/packages/shared/node_modules ./packages/shared/node_modules
 COPY --from=builder /app/packages/shared/dist ./packages/shared/dist
 COPY --from=builder /app/apps/api/package.json ./apps/api/package.json
 COPY --from=builder /app/apps/api/node_modules ./apps/api/node_modules
 COPY --from=builder /app/apps/api/prisma ./apps/api/prisma
+COPY --from=builder /app/apps/api/src ./apps/api/src
 COPY --from=builder /app/apps/api/dist ./apps/api/dist
+COPY apps/api/docker-entrypoint.sh /app/apps/api/docker-entrypoint.sh
+
+RUN sed -i 's/\r$//' /app/apps/api/docker-entrypoint.sh \
+  && chmod +x /app/apps/api/docker-entrypoint.sh
 
 EXPOSE 4000
-HEALTHCHECK --interval=15s --timeout=5s --retries=5 \
-  CMD wget -qO- http://localhost:4000/api/health >/dev/null 2>&1 || exit 1
+HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --retries=5 \
+  CMD wget -qO- http://127.0.0.1:4000/api/health >/dev/null 2>&1 || exit 1
 
-CMD ["node", "apps/api/dist/main.js"]
+ENTRYPOINT ["/app/apps/api/docker-entrypoint.sh"]

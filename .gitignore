@@ -23,6 +23,7 @@ pnpm-debug.log*
 
 # Environment
 .env
+.env.prod
 .env.local
 .env.*.local
 

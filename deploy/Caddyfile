@@ -1,0 +1,13 @@
+{$SITE_ADDRESS::80} {
+  encode zstd gzip
+
+  handle /api/* {
+    reverse_proxy api:4000 {
+      flush_interval -1
+    }
+  }
+
+  handle {
+    reverse_proxy web:3000
+  }
+}

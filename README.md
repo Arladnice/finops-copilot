@@ -60,10 +60,10 @@ pnpm --filter @finops/api prisma:seed
 pnpm dev
 ```
 
-Полный запуск в контейнерах (production-сборка):
+Полный запуск в контейнерах (production-сборка + Caddy HTTPS, см. [DEPLOY.md](./DEPLOY.md)):
 
 ```powershell
-docker compose --profile app up --build -d
+docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
 ```
 
 ### Демо-аккаунты (после `prisma:seed`)
