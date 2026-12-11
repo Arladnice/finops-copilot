@@ -11,13 +11,13 @@
 
 ---
 
-## Что посмотреть за 60 секунд
+## Основные возможности
 
-1. **Вход в 1 клик и проверка RBAC:** на главной странице выберите роль `OWNER`, `ANALYST` или `VIEWER` — можно мгновенно переключаться между ролями в шапке и проверять ограничения (`VIEWER` получает `403` на запуск AI, экспорт CSV и просмотр `AuditLog`).
-2. **Аналитика и z-score аномалии:** на сгенерированной базе из **52 000 транзакций** за 90 дней заложены реальные инциденты (всплеск `3ds_challenge_timeout` / `gateway_504` в EU `ENTERPRISE` и волна возвратов `Pro Monthly`). Кнопка **«Расследовать с AI»** на карточке аномалии запускает агента.
-3. **AI Copilot (`@Sse()` + `AbortController`):** наблюдайте в реальном времени шаги `query_revenue_metrics → detect_anomalies → search_runbooks (pgvector + FTS) → emit_widget`, рендер сгенерированного графика/таблицы, стриминг ответа и мгновенную отмену кнопкой **«Остановить»**.
-4. **Виртуализированная таблица + BullMQ CSV-экспорт:** фильтрация/сортировка синхронизированы с URL (`?status=FAILED&segment=ENTERPRISE`), строки виртуализированы через TanStack Table + Virtual, а кнопка **«Экспорт CSV»** ставит фоновую задачу в очередь BullMQ с прогрессом и скачиванием файла.
-5. **Swagger / OpenAPI:** интерактивная документация API доступна на `http://localhost:4000/api/docs`.
+1. **Авторизация и RBAC:** вход по email/паролю или быстрый выбор демо-роли (`OWNER`, `ANALYST`, `VIEWER`) с переключением ролей в шапке (`VIEWER` получает `403` на запуск AI-агента, экспорт CSV и чтение `AuditLog`).
+2. **Аналитика и детектор аномалий:** сид на **52 000 транзакций** за 90 дней включает заложенные инциденты (всплеск `3ds_challenge_timeout` / `gateway_504` в EU `ENTERPRISE` и рост возвратов `Pro Monthly`). С карточки аномалии можно сразу запустить расследование агентом.
+3. **AI Copilot (`@Sse()` + `AbortController`):** пошаговая трассировка `query_revenue_metrics → detect_anomalies → search_runbooks (pgvector + FTS) → emit_widget`, рендер сгенерированного графика/таблицы, потоковый вывод ответа и отмена запроса кнопкой «Остановить».
+4. **Виртуализированная таблица и экспорт CSV (BullMQ):** фильтрация, поиск и сортировка синхронизированы с URL (`?status=FAILED&segment=ENTERPRISE`), строки виртуализированы через TanStack Table + Virtual, а экспорт вынесен в фоновую очередь BullMQ с прогрессом и скачиванием файла.
+5. **OpenAPI / Swagger:** интерактивная документация API доступна на `http://localhost:4000/api/docs`.
 
 ---
 
@@ -78,11 +78,11 @@ docker compose --profile app up --build -d
 
 ---
 
-### Локальный LLM (RTX 5070 Ti / Ollama) или бесплатное облако
+### Настройка LLM-провайдера
 
 Бэкенд работает через единый OpenAI-compatible клиент (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`):
 
-- `LLM_MODE=demo` — безопасный режим по умолчанию с реальными SQL/RAG-вызовами в PostgreSQL и детерминированным SSE-стримом (для публичного демо без расхода бюджета).
-- `LLM_MODE=openai_compatible` — подключение к локальной Ollama/vLLM/LM Studio (`http://localhost:11434/v1`, например `qwen2.5:14b-instruct`) или OpenRouter/Groq с лимитом запросов в Redis.
+- `LLM_MODE=demo` — режим по умолчанию с реальными SQL/RAG-вызовами в PostgreSQL и детерминированным SSE-стримом (работает без внешних API-ключей).
+- `LLM_MODE=openai_compatible` — подключение к локальному серверу (Ollama / vLLM / LM Studio, например `http://localhost:11434/v1`) или любому облачному OpenAI-compatible API с rate-limit в Redis.
 
 Подробная схема модулей описана в [ARCHITECTURE.md](./ARCHITECTURE.md).
