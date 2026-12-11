@@ -5,8 +5,9 @@ import { type LlmChatMessage } from "./llm.types.js";
 
 describe("LlmService", () => {
   it("defaults to demo mode when credentials are missing", () => {
-    const cfg = resolveLlmConfig({ LLM_MODE: "openai_compatible" });
+    const cfg = resolveLlmConfig({ LLM_MODE: "openai_compatible", LLM_MODEL: "" });
     expect(cfg.mode).toBe("demo");
+    expect(cfg.model).toBe("demo-simulator");
   });
 
   it("enables openai_compatible when base URL and model are provided", () => {

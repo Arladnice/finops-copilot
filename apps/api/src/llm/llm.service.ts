@@ -19,9 +19,9 @@ export function resolveLlmConfig(env: NodeJS.ProcessEnv = process.env): LlmConfi
 
   return {
     mode,
-    baseUrl: env.LLM_BASE_URL ?? "http://localhost:11434/v1",
+    baseUrl: env.LLM_BASE_URL?.trim() || "http://localhost:11434/v1",
     apiKey: env.LLM_API_KEY ?? "",
-    model: env.LLM_MODEL ?? "demo-simulator",
+    model: mode === "openai_compatible" ? env.LLM_MODEL?.trim() || "demo-simulator" : "demo-simulator",
   };
 }
 
