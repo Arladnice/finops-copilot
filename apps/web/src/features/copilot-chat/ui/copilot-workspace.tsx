@@ -157,6 +157,8 @@ export interface CopilotWorkspaceProps {
   errorMessage: string | null;
   remainingQuota: number;
   dailyAiQuota: number;
+  llmMode?: "demo" | "openai_compatible";
+  llmModel?: string;
   recentRuns: AgentRunDto[];
   onChangePrompt: (prompt: string) => void;
   onStartRun: (prompt: string) => Promise<void>;
@@ -173,6 +175,8 @@ export function CopilotWorkspace({
   errorMessage,
   remainingQuota,
   dailyAiQuota,
+  llmMode,
+  llmModel,
   recentRuns,
   onChangePrompt,
   onStartRun,
@@ -205,9 +209,16 @@ export function CopilotWorkspace({
           </p>
         </div>
 
-        <StatusBadge tone="emerald">
-          Квота: {remainingQuota} / {dailyAiQuota} в день
-        </StatusBadge>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {llmMode ? (
+            <StatusBadge tone={llmMode === "openai_compatible" ? "violet" : "sky"}>
+              {llmMode === "openai_compatible" ? `LLM: ${llmModel ?? "custom"}` : "Demo Simulator"}
+            </StatusBadge>
+          ) : null}
+          <StatusBadge tone="emerald">
+            Квота: {remainingQuota} / {dailyAiQuota} в день
+          </StatusBadge>
+        </div>
       </div>
 
       {!canRunCopilot ? (

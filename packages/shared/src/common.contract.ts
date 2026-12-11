@@ -22,3 +22,16 @@ export function createPagedResponseSchema<TItem extends z.ZodTypeAny>(itemSchema
     totalPages: z.number().int().nonnegative(),
   });
 }
+
+export const healthStatusResponseSchema = z.object({
+  status: z.enum(["ok", "degraded"]),
+  service: z.string(),
+  llmMode: z.enum(["demo", "openai_compatible"]),
+  llmModel: z.string(),
+  dependencies: z.object({
+    postgres: z.enum(["ok", "down"]),
+    redis: z.enum(["ok", "down"]),
+  }),
+  timestamp: z.string(),
+});
+export type HealthStatusResponse = z.infer<typeof healthStatusResponseSchema>;

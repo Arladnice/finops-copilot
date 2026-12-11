@@ -1,9 +1,12 @@
+import { type HealthStatusResponse } from "@finops/shared";
 import { Controller, Get } from "@nestjs/common";
+import { ApiOperation, ApiTags } from "@nestjs/swagger";
 
 import { LlmService } from "../llm/llm.service.js";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { RedisService } from "../redis/redis.service.js";
 
+@ApiTags("health")
 @Controller("health")
 export class HealthController {
   constructor(
@@ -13,8 +16,9 @@ export class HealthController {
   ) {}
 
   @Get()
-  async getHealth() {
-    let database = "down";
+  @ApiOperation({ summary: "Check API, PostgreSQL, Redis, and active LLM mode health" })
+  async getHealth(): Promise<HealthStatusResponse> {
+    let database: "ok" | "down" = "down";
     try {
       await this.prisma.$queryRaw`SELECT 1`;
       database = "ok";
@@ -23,11 +27,13 @@ export class HealthController {
     }
 
     const redisOk = await this.redis.ping();
+    const llmConfig = this.llmService.getConfig();
 
     return {
       status: database === "ok" && redisOk ? "ok" : "degraded",
       service: "finops-copilot-api",
-      llmMode: this.llmService.getConfig().mode,
+      llmMode: llmConfig.mode,
+      llmModel: llmConfig.model,
       dependencies: {
         postgres: database,
         redis: redisOk ? "ok" : "down",

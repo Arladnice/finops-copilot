@@ -3,7 +3,7 @@
 import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Search } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import type { SortDirection, TransactionModel, TransactionSortBy, TransactionStatus } from "@finops/shared";
 import { formatDateTime, formatExactUsd, formatNumber } from "@shared/lib/formatters";
@@ -41,6 +41,7 @@ interface TransactionsVirtualTableProps {
   sortBy: TransactionSortBy;
   sortDir: SortDirection;
   isLoading: boolean;
+  headerAction?: ReactNode;
   onChangeStatus: (status: TransactionStatus | undefined) => void;
   onChangeSearch: (search: string) => void;
   onChangeSort: (sortBy: TransactionSortBy) => void;
@@ -59,6 +60,7 @@ export function TransactionsVirtualTable({
   sortBy,
   sortDir,
   isLoading,
+  headerAction,
   onChangeStatus,
   onChangeSearch,
   onChangeSort,
@@ -180,6 +182,7 @@ export function TransactionsVirtualTable({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {headerAction ?? null}
           <div className="relative">
             <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-slate-500" />
             <input

@@ -4,6 +4,8 @@ import {
   agentSseEventSchema,
   authTokensResponseSchema,
   createAgentRunRequestSchema,
+  createExportRequestSchema,
+  exportJobDtoSchema,
   mapTransactionDtoToModel,
   transactionDtoSchema,
   transactionPagedResponseSchema,
@@ -83,5 +85,21 @@ describe("shared contracts", () => {
       },
     });
     expect(auth.user.memberships[0]?.role).toBe("OWNER");
+
+    const exportReq = createExportRequestSchema.parse({ periodDays: "30", status: "FAILED" });
+    expect(exportReq.periodDays).toBe(30);
+
+    const exportJob = exportJobDtoSchema.parse({
+      jobId: "job-42",
+      workspaceId: "22222222-2222-4222-8222-222222222222",
+      status: "completed",
+      progress: 100,
+      rowCount: 485,
+      filename: "finops-transactions-job-42.csv",
+      error: null,
+      createdAt: "2026-12-11T08:00:00.000Z",
+      finishedAt: "2026-12-11T08:00:01.000Z",
+    });
+    expect(exportJob.rowCount).toBe(485);
   });
 });

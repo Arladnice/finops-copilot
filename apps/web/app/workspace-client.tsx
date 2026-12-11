@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   fetchAnomalies,
+  fetchApiHealth,
   fetchAuditLogs,
   fetchKpiSummary,
   fetchTimeseries,
@@ -23,6 +24,7 @@ import { RoleSwitcher } from "@features/auth-session/ui/role-switcher";
 import { useCopilotStream } from "@features/copilot-chat/model/useCopilotStream";
 import { CopilotWorkspace } from "@features/copilot-chat/ui/copilot-workspace";
 import { CopilotPreview } from "@features/copilot-prompt";
+import { ExportCsvButton } from "@features/transactions-table/ui/export-csv-button";
 import { TransactionsVirtualTable } from "@features/transactions-table/ui/transactions-virtual-table";
 import type {
   AnomalyItem,
@@ -43,6 +45,8 @@ interface AnalyticsDataState {
   timeseries: TimeseriesPoint[];
   anomalies: AnomalyItem[];
   auditLogs: AuditLogDto[];
+  llmMode?: "demo" | "openai_compatible";
+  llmModel?: string;
 }
 
 interface TransactionsDataState {
@@ -114,11 +118,12 @@ export function WorkspaceClient() {
 
     const loadAnalytics = async () => {
       try {
-        const [kpiRes, tsRes, anomaliesRes, auditRes] = await Promise.all([
+        const [kpiRes, tsRes, anomaliesRes, auditRes, healthRes] = await Promise.all([
           fetchKpiSummary(workspaceId, { periodDays: filters.periodDays, segment: filters.segment }, controller.signal),
           fetchTimeseries(workspaceId, { periodDays: filters.periodDays, segment: filters.segment }, controller.signal),
           fetchAnomalies(workspaceId, 14, controller.signal),
           canViewAudit ? fetchAuditLogs(workspaceId, 1, 9, controller.signal) : Promise.resolve(null),
+          fetchApiHealth(controller.signal).catch(() => null),
         ]);
 
         if (isCancelled) {
@@ -130,6 +135,8 @@ export function WorkspaceClient() {
           timeseries: tsRes.points,
           anomalies: anomaliesRes.anomalies,
           auditLogs: auditRes ? auditRes.items : [],
+          llmMode: healthRes?.llmMode,
+          llmModel: healthRes?.llmModel,
         });
       } catch {
         if (isCancelled) {
@@ -267,6 +274,20 @@ export function WorkspaceClient() {
             sortBy={filters.sortBy}
             sortDir={filters.sortDir}
             isLoading={isLoadingTransactions}
+            headerAction={
+              workspaceId ? (
+                <ExportCsvButton
+                  workspaceId={workspaceId}
+                  canExport={canRunCopilot}
+                  filters={{
+                    periodDays: filters.periodDays,
+                    segment: filters.segment,
+                    status: filters.status,
+                    search: filters.search || undefined,
+                  }}
+                />
+              ) : null
+            }
             onChangeStatus={(status: TransactionStatus | undefined) => updateUrlFilters({ status }, true)}
             onChangeSearch={(search: string) => updateUrlFilters({ search }, true)}
             onChangeSort={handleSortChange}
@@ -285,6 +306,8 @@ export function WorkspaceClient() {
             errorMessage={copilot.errorMessage}
             remainingQuota={copilot.remainingQuota}
             dailyAiQuota={copilot.dailyAiQuota}
+            llmMode={analyticsState.llmMode}
+            llmModel={analyticsState.llmModel}
             recentRuns={copilot.recentRuns}
             onChangePrompt={copilot.setPrompt}
             onStartRun={copilot.startRun}

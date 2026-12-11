@@ -23,6 +23,7 @@ import {
   Sse,
   UseGuards,
 } from "@nestjs/common";
+import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import { type Observable } from "rxjs";
 
 import { AgentsService } from "./agents.service.js";
@@ -32,6 +33,8 @@ import { JwtAuthGuard } from "../auth/jwt-auth.guard.js";
 import { RolesGuard } from "../auth/roles.guard.js";
 import { ZodValidationPipe } from "../common/zod-validation.pipe.js";
 
+@ApiTags("agents")
+@ApiBearerAuth()
 @Controller("workspaces/:workspaceId/runs")
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class WorkspaceAgentsController {
@@ -39,6 +42,7 @@ export class WorkspaceAgentsController {
 
   @Post()
   @Roles("OWNER", "ANALYST")
+  @ApiOperation({ summary: "Start an AI Copilot investigation run (OWNER / ANALYST only)" })
   async createRun(
     @Param("workspaceId", ParseUUIDPipe) workspaceId: string,
     @CurrentUser() user: AuthUserDto,
@@ -52,6 +56,7 @@ export class WorkspaceAgentsController {
 
   @Get()
   @Roles("OWNER", "ANALYST", "VIEWER")
+  @ApiOperation({ summary: "List recent AI Copilot runs in workspace" })
   async listRuns(
     @Param("workspaceId", ParseUUIDPipe) workspaceId: string,
     @Query(new ZodValidationPipe(paginationQuerySchema)) query: PaginationQuery,
@@ -61,6 +66,7 @@ export class WorkspaceAgentsController {
 
   @Get(":runId")
   @Roles("OWNER", "ANALYST", "VIEWER")
+  @ApiOperation({ summary: "Inspect an AI Copilot run with persisted tool steps" })
   async getRun(
     @Param("workspaceId", ParseUUIDPipe) workspaceId: string,
     @Param("runId", ParseUUIDPipe) runId: string,
@@ -71,6 +77,7 @@ export class WorkspaceAgentsController {
   @Post(":runId/cancel")
   @HttpCode(HttpStatus.OK)
   @Roles("OWNER", "ANALYST")
+  @ApiOperation({ summary: "Cancel an active AI Copilot run via AbortController" })
   async cancelRun(
     @Param("workspaceId", ParseUUIDPipe) workspaceId: string,
     @Param("runId", ParseUUIDPipe) runId: string,
@@ -81,6 +88,7 @@ export class WorkspaceAgentsController {
 
   @Sse(":runId/stream")
   @Roles("OWNER", "ANALYST", "VIEWER")
+  @ApiOperation({ summary: "Stream AI Copilot steps, artifacts, and text deltas over SSE" })
   streamWorkspaceRun(
     @Param("workspaceId", ParseUUIDPipe) workspaceId: string,
     @Param("runId", ParseUUIDPipe) runId: string,
@@ -89,6 +97,8 @@ export class WorkspaceAgentsController {
   }
 }
 
+@ApiTags("agents")
+@ApiBearerAuth()
 @Controller("runs")
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class RunStreamController {
@@ -96,6 +106,7 @@ export class RunStreamController {
 
   @Get(":runId")
   @Roles("OWNER", "ANALYST", "VIEWER")
+  @ApiOperation({ summary: "Get AI Copilot run details by runId" })
   async getRun(@Param("runId", ParseUUIDPipe) runId: string): Promise<AgentRunDto> {
     return this.agentsService.getRun(runId);
   }
@@ -103,6 +114,7 @@ export class RunStreamController {
   @Post(":runId/cancel")
   @HttpCode(HttpStatus.OK)
   @Roles("OWNER", "ANALYST")
+  @ApiOperation({ summary: "Cancel an active AI Copilot run by runId" })
   async cancelRun(
     @Param("runId", ParseUUIDPipe) runId: string,
     @CurrentUser() user: AuthUserDto,
@@ -112,6 +124,7 @@ export class RunStreamController {
 
   @Sse(":runId/stream")
   @Roles("OWNER", "ANALYST", "VIEWER")
+  @ApiOperation({ summary: "Stream AI Copilot run events over SSE by runId" })
   streamRun(@Param("runId", ParseUUIDPipe) runId: string): Promise<Observable<MessageEvent>> {
     return this.agentsService.streamRun(runId);
   }

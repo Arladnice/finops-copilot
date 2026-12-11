@@ -1,18 +1,44 @@
 # FinOps Copilot
 
-B2B SaaS-платформа продуктовой и финансовой аналитики с AI-агентом расследования аномалий, SSE-стримингом шагов, RBAC и виртуализированными таблицами на **50 000+ транзакций**.
+[![CI](https://github.com/Arladnice/finops-copilot/actions/workflows/ci.yml/badge.svg)](https://github.com/Arladnice/finops-copilot/actions/workflows/ci.yml)
 
-## Стек
+**FinOps Copilot** — B2B SaaS-платформа продуктовой и финансовой аналитики на **52 000+ транзакциях** с AI-агентом расследования аномалий, SSE-стримингом шагов, гибридным `pgvector`-поиском по регламентам, асинхронным экспортом через **BullMQ**, **RBAC** и OpenAPI-документацией.
 
-- **Frontend (`apps/web`):** Next.js (App Router, SSR/RSC), React 19, TypeScript, Tailwind CSS, модульная структура (`app/` + `src/{widgets,features,entities,shared}`).
-- **Backend (`apps/api`):** NestJS, Prisma + PostgreSQL (`pgvector`), Redis (`BullMQ`), нативный `@Sse()` стриминг.
-- **Shared (`packages/shared`):** общие `Zod`-контракты, ACL-мапперы, схемы SSE-событий и параметров AI-инструментов.
-- **Качество и тесты:** type-aware ESLint (`boundaries` + `naming-convention`), Prettier, Husky + Commitlint (Russian Conventional Commits), Dependency Cruiser, Vitest, Playwright (`@smoke`, `@critical`, `@regression`).
+---
+
+## Что посмотреть за 60 секунд
+
+1. **Вход в 1 клик и проверка RBAC:** на главной странице выберите роль `OWNER`, `ANALYST` или `VIEWER` — можно мгновенно переключаться между ролями в шапке и проверять ограничения (`VIEWER` получает `403` на запуск AI, экспорт CSV и просмотр `AuditLog`).
+2. **Аналитика и z-score аномалии:** на сгенерированной базе из **52 000 транзакций** за 90 дней заложены реальные инциденты (всплеск `3ds_challenge_timeout` / `gateway_504` в EU `ENTERPRISE` и волна возвратов `Pro Monthly`). Кнопка **«Расследовать с AI»** на карточке аномалии запускает агента.
+3. **AI Copilot (`@Sse()` + `AbortController`):** наблюдайте в реальном времени шаги `query_revenue_metrics → detect_anomalies → search_runbooks (pgvector + FTS) → emit_widget`, рендер сгенерированного графика/таблицы, стриминг ответа и мгновенную отмену кнопкой **«Остановить»**.
+4. **Виртуализированная таблица + BullMQ CSV-экспорт:** фильтрация/сортировка синхронизированы с URL (`?status=FAILED&segment=ENTERPRISE`), строки виртуализированы через TanStack Table + Virtual, а кнопка **«Экспорт CSV»** ставит фоновую задачу в очередь BullMQ с прогрессом и скачиванием файла.
+5. **Swagger / OpenAPI:** интерактивная документация API доступна на `http://localhost:4000/api/docs`.
+
+---
+
+## Технологический стек
+
+- **Frontend (`apps/web`):** Next.js 16 (App Router, SSR/RSC), React 19, TypeScript (strict), Tailwind CSS v4, TanStack Table v8 + TanStack Virtual, модульная структура (`app/` + `src/{widgets,features,entities,shared}`).
+- **Backend (`apps/api`):** NestJS, Prisma + PostgreSQL (`pgvector` HNSW + GIN FTS), Redis (`ioredis`), **BullMQ** (очередь асинхронного CSV-экспорта с cursor-пагинацией), нативный `@Sse()`, OpenAPI Swagger (`/api/docs`).
+- **Shared (`packages/shared`):** единые `Zod`-контракты DTO, ACL-мапперы, схемы SSE-событий, экспорта и аргументов AI-инструментов.
+- **Качество и тесты:** type-aware ESLint (`eslint-plugin-boundaries`, `naming-convention`), Dependency Cruiser, React Doctor (`100/100`), Prettier, Husky + lint-staged + Commitlint (Russian Conventional Commits), Vitest, Playwright E2E (`@smoke`, `@critical`, `@regression`).
+
+---
+
+## Ключевые инженерные решения
+
+- **Prisma + явный `$queryRaw`:** CRUD и миграции идут через Prisma, а тяжёлые агрегации KPI/таймсерий, расчёт аномалий и гибридный поиск `pgvector + ts_rank_cd` — через параметризованный SQL с составными индексами и кэшем в Redis (TTL 60s).
+- **Робастный детектор аномалий (Median + MAD):** вместо обычного среднего и σ используется медиана и MAD (`1.4826 * MAD`), чтобы многодневный инцидент не «размывал» сам себя в 14-дневном окне, а неполные текущие сутки UTC не давали ложных `revenue_drop`.
+- **Single-flight ротация refresh-токенов:** пароли хешируются через `crypto.scrypt` (`timingSafeEqual`), refresh-токены одноразово ротируются в Redis, а фронтенд-клиент объединяет параллельные `401`-запросы за одним запросом `/auth/refresh`.
+- **Фоновый экспорт через BullMQ без `OFFSET`:** воркер `ExportsProcessor` читает транзакции курсорными батчами по 2 000 строк (`O(N)`), защищает CSV от formula injection и хранит готовый файл в Redis с TTL 15 минут.
+- **Строгие границы слоёв:** `dependency-cruiser` и `eslint-plugin-boundaries` запрещают циклические зависимости и обратные импорты (`shared <- entities <- features <- widgets <- app`).
+
+---
 
 ## Быстрый старт
 
 ```powershell
-# 1. Зависимости
+# 1. Установка зависимостей
 pnpm install
 
 # 2. Переменные окружения
@@ -21,27 +47,37 @@ Copy-Item .env.example .env
 # 3. Инфраструктура (PostgreSQL pgvector + Redis)
 docker compose up -d postgres redis
 
-# 4. Миграции Prisma и seed на 52 000+ транзакций
+# 4. Миграции Prisma и seed на 52 000 транзакций
 pnpm --filter @finops/api prisma:deploy
 pnpm --filter @finops/api prisma:seed
 
-# 5. Запуск в режиме разработки
+# 5. Запуск в режиме разработки (Web :3000 + API :4000)
 pnpm dev
+```
+
+Полный запуск в контейнерах (production-сборка):
+
+```powershell
+docker compose --profile app up --build -d
 ```
 
 ### Демо-аккаунты (после `prisma:seed`)
 
 Пароль для всех демо-пользователей: `FinopsDemo123!`
 
-- `owner@finops.dev` — `OWNER` (полный доступ, аудит, запуск AI-расследований)
-- `analyst@finops.dev` — `ANALYST` (аналитика, аудит, запуск и отмена AI-агента)
-- `viewer@finops.dev` — `VIEWER` (только чтение аналитики и транзакций; `POST /runs` вернёт `403`)
+| Email                | Роль      | Доступ                                                                                   |
+| -------------------- | --------- | ---------------------------------------------------------------------------------------- |
+| `owner@finops.dev`   | `OWNER`   | Полный доступ: аналитика, аудит, BullMQ-экспорт, AI Copilot                              |
+| `analyst@finops.dev` | `ANALYST` | Аналитика, аудит, BullMQ-экспорт, запуск и отмена AI Copilot                             |
+| `viewer@finops.dev`  | `VIEWER`  | Только чтение дашбордов и таблицы (`POST /runs`, `POST /exports`, `/audit-logs` → `403`) |
 
-### Локальный LLM на RTX 5070 Ti / бесплатный облачный провайдер
+---
+
+### Локальный LLM (RTX 5070 Ti / Ollama) или бесплатное облако
 
 Бэкенд работает через единый OpenAI-compatible клиент (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`):
 
-- `LLM_MODE=demo` — безопасный режим с реальными SQL/RAG-вызовами в PostgreSQL и детерминированным SSE-стримом (для публичного демо без расхода бюджета).
-- `LLM_MODE=openai_compatible` — подключение к локальной Ollama/vLLM/LM Studio (`http://localhost:11434/v1`) или бесплатному облачному OpenAI-compatible API с rate-limit в Redis.
+- `LLM_MODE=demo` — безопасный режим по умолчанию с реальными SQL/RAG-вызовами в PostgreSQL и детерминированным SSE-стримом (для публичного демо без расхода бюджета).
+- `LLM_MODE=openai_compatible` — подключение к локальной Ollama/vLLM/LM Studio (`http://localhost:11434/v1`, например `qwen2.5:14b-instruct`) или OpenRouter/Groq с лимитом запросов в Redis.
 
-Подробная архитектура описана в [ARCHITECTURE.md](./ARCHITECTURE.md).
+Подробная схема модулей описана в [ARCHITECTURE.md](./ARCHITECTURE.md).

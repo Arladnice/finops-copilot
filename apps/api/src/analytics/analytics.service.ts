@@ -12,6 +12,7 @@ import { Injectable } from "@nestjs/common";
 import { type Prisma } from "@prisma/client";
 
 import { type DailySegmentBucket, detectAnomaliesFromBuckets } from "./anomaly-detector.util.js";
+import { buildTransactionsWhereInput } from "./transactions-where.util.js";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { RedisService } from "../redis/redis.service.js";
 
@@ -133,29 +134,12 @@ export class AnalyticsService {
   }
 
   async listTransactions(workspaceId: string, query: TransactionsQuery): Promise<TransactionPagedResponse> {
-    const where: Prisma.TransactionWhereInput = {
-      workspaceId,
-    };
-
-    if (query.status) {
-      where.status = query.status;
-    }
-
-    if (query.segment) {
-      where.customer = { segment: query.segment };
-    }
-
-    if (query.periodDays) {
-      where.occurredAt = { gte: this.daysAgo(query.periodDays) };
-    }
-
-    if (query.search && query.search.trim().length > 0) {
-      const needle = query.search.trim();
-      where.OR = [
-        { customer: { name: { contains: needle, mode: "insensitive" } } },
-        { failureCode: { contains: needle, mode: "insensitive" } },
-      ];
-    }
+    const where = buildTransactionsWhereInput(workspaceId, {
+      status: query.status,
+      segment: query.segment,
+      periodDays: query.periodDays,
+      search: query.search,
+    });
 
     const orderByMap: Record<TransactionsQuery["sortBy"], Prisma.TransactionOrderByWithRelationInput> = {
       occurredAt: { occurredAt: query.sortDir },

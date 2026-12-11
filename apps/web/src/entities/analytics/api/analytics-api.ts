@@ -3,6 +3,8 @@ import {
   type AnomaliesResponse,
   auditLogPagedResponseSchema,
   type AuditLogPagedResponse,
+  type HealthStatusResponse,
+  healthStatusResponseSchema,
   type KpiQuery,
   type KpiSummary,
   kpiSummarySchema,
@@ -10,6 +12,14 @@ import {
   type TimeseriesResponse,
 } from "@finops/shared";
 import { apiFetch } from "@shared/api/http-client";
+
+export async function fetchApiHealth(signal?: AbortSignal): Promise<HealthStatusResponse> {
+  return apiFetch("/health", {
+    isPublic: true,
+    signal,
+    schema: healthStatusResponseSchema,
+  });
+}
 
 function buildAnalyticsSearch(query: Partial<KpiQuery>): string {
   const params = new URLSearchParams();

@@ -13,15 +13,15 @@ finops-copilot/
 │   │   │   ├── entities/       # Доменные сущности, query-хуки, ACL-мапперы
 │   │   │   └── shared/         # UI-примитивы, API-клиент, SSE-клиент, конфиги
 │   │   └── tests/e2e/          # Playwright (@smoke, @critical, @regression)
-│   └── api/                    # NestJS + Prisma + BullMQ + SSE
-│       ├── prisma/             # PostgreSQL (pgvector) схема, миграции, seed 50k+
+│   └── api/                    # NestJS + Prisma + BullMQ + SSE + Swagger (/api/docs)
+│       ├── prisma/             # PostgreSQL (pgvector) схема, миграции, seed 52k+
 │       └── src/
-│           ├── modules/
-│           │   ├── auth/       # JWT + Refresh + RBAC Guards (OWNER / ANALYST / VIEWER)
-│           │   ├── analytics/  # SQL-агрегации ($queryRaw), фильтры, кэш Redis
-│           │   ├── agents/     # Оркестратор Planner -> Tools -> Verifier + @Sse()
-│           │   ├── llm/        # Provider abstraction (OpenAI-compatible / Demo)
-│           │   └── audit/      # Журнал действий и учёт квот
+│           ├── auth/           # JWT + Refresh Rotation (Redis) + RBAC Guards
+│           ├── analytics/      # SQL-агрегации ($queryRaw), аномалии (Median+MAD), кэш Redis
+│           ├── exports/        # BullMQ-воркер асинхронного CSV-экспорта (cursor batching)
+│           ├── agents/         # Оркестратор Planner -> Tools -> Verifier + @Sse()
+│           ├── llm/            # Provider abstraction (OpenAI-compatible / Demo)
+│           └── audit/          # Журнал действий (AuditLog) и учёт квот
 └── packages/
     └── shared/                 # Общие Zod-контракты DTO, SSE-событий и tool-схем
 ```
