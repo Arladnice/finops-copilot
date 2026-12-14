@@ -4,6 +4,12 @@
 
 **FinOps Copilot** — B2B SaaS-платформа продуктовой и финансовой аналитики на **52 000+ транзакциях** с AI-агентом расследования аномалий, SSE-стримингом шагов, гибридным `pgvector`-поиском по регламентам, асинхронным экспортом через **BullMQ**, **RBAC** и OpenAPI-документацией.
 
+- **Live Demo:** https://finops-copilot-smoky.vercel.app
+- **Swagger / OpenAPI:** https://finops-copilot-api.onrender.com/api/docs
+- **API Healthcheck:** https://finops-copilot-api.onrender.com/api/health
+
+> Бэкенд размещён на бесплатном тарифе Render, поэтому после 15 минут простоя первый запрос может занять ~30–50 секунд на пробуждение контейнера.
+
 ### Интерфейс
 
 ![Дашборд KPI, динамика и аномалии](./docs/screenshots/dashboard-overview.png)
@@ -17,7 +23,7 @@
 2. **Аналитика и детектор аномалий:** сид на **52 000 транзакций** за 90 дней включает заложенные инциденты (всплеск `3ds_challenge_timeout` / `gateway_504` в EU `ENTERPRISE` и рост возвратов `Pro Monthly`). С карточки аномалии можно сразу запустить расследование агентом.
 3. **AI Copilot (`@Sse()` + `AbortController`):** пошаговая трассировка `query_revenue_metrics → detect_anomalies → search_runbooks (pgvector + FTS) → emit_widget`, рендер сгенерированного графика/таблицы, потоковый вывод ответа и отмена запроса кнопкой «Остановить».
 4. **Виртуализированная таблица и экспорт CSV (BullMQ):** фильтрация, поиск и сортировка синхронизированы с URL (`?status=FAILED&segment=ENTERPRISE`), строки виртуализированы через TanStack Table + Virtual, а экспорт вынесен в фоновую очередь BullMQ с прогрессом и скачиванием файла.
-5. **OpenAPI / Swagger:** интерактивная документация API доступна на `http://localhost:4000/api/docs`.
+5. **OpenAPI / Swagger:** интерактивная документация API доступна на [finops-copilot-api.onrender.com/api/docs](https://finops-copilot-api.onrender.com/api/docs) (локально — `http://localhost:4000/api/docs`).
 
 ---
 
