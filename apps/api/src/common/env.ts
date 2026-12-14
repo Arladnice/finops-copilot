@@ -31,9 +31,23 @@ export interface ApiEnvConfig {
   llmDailyLimitPerIp: number;
 }
 
+export function parseCorsOrigins(raw: string): string | string[] {
+  const origins = raw
+    .split(",")
+    .map((item) => item.trim().replace(/\/+$/, ""))
+    .filter((item) => item.length > 0);
+
+  if (origins.length === 0) {
+    return "http://localhost:3000";
+  }
+
+  return origins.length === 1 ? origins[0]! : origins;
+}
+
 export function getApiEnv(env: NodeJS.ProcessEnv = process.env): ApiEnvConfig {
+  const rawPort = env.PORT || env.API_PORT || "4000";
   return {
-    port: Number(env.API_PORT ?? 4000),
+    port: Number(rawPort),
     corsOrigin: env.CORS_ORIGIN ?? "http://localhost:3000",
     databaseUrl: env.DATABASE_URL ?? "postgresql://finops:finops_dev@localhost:5432/finops_copilot?schema=public",
     redisUrl: env.REDIS_URL ?? "redis://localhost:6379",

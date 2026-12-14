@@ -26,11 +26,15 @@ export function exportCsvKey(jobId: string): string {
 
 export function parseBullRedisConnection(redisUrl: string) {
   const parsed = new URL(redisUrl);
+  const isTls = parsed.protocol === "rediss:";
+
   return {
     host: parsed.hostname || "localhost",
     port: parsed.port ? Number(parsed.port) : 6379,
-    password: parsed.password || undefined,
+    username: parsed.username ? decodeURIComponent(parsed.username) : undefined,
+    password: parsed.password ? decodeURIComponent(parsed.password) : undefined,
     db: parsed.pathname && parsed.pathname.length > 1 ? Number(parsed.pathname.slice(1)) : undefined,
+    tls: isTls ? {} : undefined,
     maxRetriesPerRequest: null,
   };
 }

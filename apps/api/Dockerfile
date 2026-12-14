@@ -38,6 +38,6 @@ RUN sed -i 's/\r$//' /app/apps/api/docker-entrypoint.sh \
 
 EXPOSE 4000
 HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --retries=5 \
-  CMD wget -qO- http://127.0.0.1:4000/api/health >/dev/null 2>&1 || exit 1
+  CMD wget -qO- "http://127.0.0.1:${PORT:-${API_PORT:-4000}}/api/health" >/dev/null 2>&1 || exit 1
 
 ENTRYPOINT ["/app/apps/api/docker-entrypoint.sh"]

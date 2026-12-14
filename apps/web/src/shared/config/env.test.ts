@@ -9,6 +9,7 @@ describe("getClientEnv", () => {
 
   it("validates custom absolute API URL and relative reverse-proxy path", () => {
     expect(getClientEnv("https://api.example.com/api").apiUrl).toBe("https://api.example.com/api");
+    expect(getClientEnv(" https://api.example.com/api/ ").apiUrl).toBe("https://api.example.com/api");
     expect(getClientEnv("/api").apiUrl).toBe("/api");
   });
 });

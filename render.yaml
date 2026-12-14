@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: finops-copilot-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./apps/api/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: AUTO_SEED
+        value: "true"
+      - key: DEMO_SEED_PASSWORD
+        value: "FinopsDemo123!"
+      - key: LLM_MODE
+        value: "demo"
+      - key: LLM_DAILY_LIMIT_PER_IP
+        value: "5"

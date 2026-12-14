@@ -6,7 +6,7 @@ node /app/apps/api/node_modules/prisma/build/index.js migrate deploy --schema=/a
 
 if [ "${AUTO_SEED:-false}" = "true" ]; then
   echo "[api] Running idempotent demo seed (52 000 transactions)..."
-  pnpm --filter @finops/api prisma:seed
+  (cd /app/apps/api && /app/apps/api/node_modules/.bin/tsx prisma/seed.ts)
 fi
 
 echo "[api] Starting NestJS API..."

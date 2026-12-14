@@ -4,7 +4,7 @@ import { NestFactory } from "@nestjs/core";
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 
 import { AppModule } from "./app.module.js";
-import { getApiEnv, loadMonorepoEnv } from "./common/env.js";
+import { getApiEnv, loadMonorepoEnv, parseCorsOrigins } from "./common/env.js";
 
 loadMonorepoEnv();
 
@@ -13,7 +13,7 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   app.setGlobalPrefix("api");
   app.enableCors({
-    origin: env.corsOrigin,
+    origin: parseCorsOrigins(env.corsOrigin),
     credentials: true,
   });
 
@@ -29,7 +29,7 @@ async function bootstrap() {
   const swaggerDocument = SwaggerModule.createDocument(app, swaggerConfig);
   SwaggerModule.setup("api/docs", app, swaggerDocument);
 
-  await app.listen(env.port);
+  await app.listen(env.port, "0.0.0.0");
   console.info(`[api] FinOps Copilot API listening on http://localhost:${env.port}/api`);
   console.info(`[api] OpenAPI Swagger UI available at http://localhost:${env.port}/api/docs`);
 }
