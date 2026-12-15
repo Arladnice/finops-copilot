@@ -116,6 +116,7 @@ describe("LlmService", () => {
     );
 
     expect(result.toolCalls[0]?.name).toBe("query_revenue_metrics");
+    expect(result.isFallback).toBe(true);
   });
 
   it("rethrows abort errors without falling back to demo-simulator", async () => {
@@ -217,5 +218,32 @@ describe("LlmService", () => {
     expect(turn2AssistantMsg.tool_calls?.[0]?.extra_content).toEqual({
       google: { thought_signature: "sig_abc_123" },
     });
+  });
+
+  it("uses embedding API when LLM_EMBEDDING_MODEL is set and falls back safely on error", async () => {
+    process.env.LLM_MODE = "openai_compatible";
+    process.env.LLM_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/";
+    process.env.LLM_API_KEY = "test-key";
+    process.env.LLM_MODEL = "gemini-2.5-flash";
+    process.env.LLM_EMBEDDING_MODEL = "text-embedding-004";
+
+    const service = new LlmService();
+    const internal = service as unknown as {
+      openaiClient: { embeddings: { create: (...args: unknown[]) => Promise<unknown> } };
+    };
+    const apiVector = new Array<number>(1536).fill(0.05);
+    const embedSpy = vi
+      .spyOn(internal.openaiClient.embeddings, "create")
+      .mockResolvedValueOnce({ data: [{ embedding: apiVector }] })
+      .mockRejectedValueOnce(new Error("Embedding endpoint unavailable"));
+
+    const fromApi = await service.generateEmbedding("3ds timeout");
+    expect(fromApi).toEqual(apiVector);
+
+    const fromFallback = await service.generateEmbedding("3ds timeout");
+    expect(fromFallback).toHaveLength(1536);
+    expect(embedSpy).toHaveBeenCalledTimes(2);
+
+    delete process.env.LLM_EMBEDDING_MODEL;
   });
 });

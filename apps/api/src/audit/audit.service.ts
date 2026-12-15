@@ -1,5 +1,5 @@
 import { type AuditLogPagedResponse, type PaginationQuery } from "@finops/shared";
-import { Injectable } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
 import { type Prisma } from "@prisma/client";
 
 import { PrismaService } from "../prisma/prisma.service.js";
@@ -13,17 +13,24 @@ export interface RecordAuditParams {
 
 @Injectable()
 export class AuditService {
+  private readonly logger = new Logger(AuditService.name);
+
   constructor(private readonly prisma: PrismaService) {}
 
   async record(params: RecordAuditParams): Promise<void> {
-    await this.prisma.auditLog.create({
-      data: {
-        workspaceId: params.workspaceId,
-        userId: params.userId ?? null,
-        action: params.action,
-        metaJson: params.metaJson,
-      },
-    });
+    try {
+      await this.prisma.auditLog.create({
+        data: {
+          workspaceId: params.workspaceId,
+          userId: params.userId ?? null,
+          action: params.action,
+          metaJson: params.metaJson,
+        },
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`Failed to persist audit log (${params.action}): ${message}`);
+    }
   }
 
   async listAuditLogs(workspaceId: string, query: PaginationQuery): Promise<AuditLogPagedResponse> {

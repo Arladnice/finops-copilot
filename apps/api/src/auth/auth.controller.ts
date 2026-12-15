@@ -6,8 +6,9 @@ import {
   type RefreshRequest,
   refreshRequestSchema,
 } from "@finops/shared";
-import { Body, Controller, Get, HttpCode, HttpStatus, Post, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, HttpCode, HttpStatus, Post, Req, UseGuards } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
+import { type Request } from "express";
 
 import { AuthService } from "./auth.service.js";
 import { CurrentUser } from "./decorators.js";
@@ -22,8 +23,12 @@ export class AuthController {
   @Post("login")
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Sign in with email and password (returns JWT access + refresh pair)" })
-  async login(@Body(new ZodValidationPipe(loginRequestSchema)) body: LoginRequest): Promise<AuthTokensResponse> {
-    return this.authService.login(body);
+  async login(
+    @Body(new ZodValidationPipe(loginRequestSchema)) body: LoginRequest,
+    @Req() req: Request,
+  ): Promise<AuthTokensResponse> {
+    const clientIp = req.ip ?? "unknown";
+    return this.authService.login(body, clientIp);
   }
 
   @Post("refresh")

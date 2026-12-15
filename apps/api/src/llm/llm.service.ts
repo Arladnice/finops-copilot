@@ -1,6 +1,7 @@
 import { Injectable, Logger } from "@nestjs/common";
 import OpenAI from "openai";
 
+import { buildDeterministicEmbedding, EMBEDDING_DIMENSION } from "./embedding.util.js";
 import {
   type LlmChatMessage,
   type LlmConfig,
@@ -16,12 +17,14 @@ export function resolveLlmConfig(env: NodeJS.ProcessEnv = process.env): LlmConfi
   const rawMode = env.LLM_MODE === "openai_compatible" ? "openai_compatible" : "demo";
   const hasProviderCredentials = Boolean(env.LLM_BASE_URL && env.LLM_MODEL);
   const mode: LlmMode = rawMode === "openai_compatible" && hasProviderCredentials ? "openai_compatible" : "demo";
+  const embeddingModel = env.LLM_EMBEDDING_MODEL?.trim() || undefined;
 
   return {
     mode,
     baseUrl: env.LLM_BASE_URL?.trim() || "http://localhost:11434/v1",
     apiKey: env.LLM_API_KEY ?? "",
     model: mode === "openai_compatible" ? env.LLM_MODEL?.trim() || "demo-simulator" : "demo-simulator",
+    ...(mode === "openai_compatible" && embeddingModel ? { embeddingModel } : {}),
   };
 }
 
@@ -63,6 +66,8 @@ export class LlmService {
         ? new OpenAI({
             baseURL: this.config.baseUrl,
             apiKey: this.config.apiKey || "ollama",
+            timeout: 30_000,
+            maxRetries: 1,
           })
         : null;
   }
@@ -99,11 +104,40 @@ export class LlmService {
         }
         const reason = error instanceof Error ? error.message : String(error);
         this.logger.warn(`LLM provider (${this.config.model}) failed (${reason}); falling back to demo-simulator.`);
-        return this.runDemoPlanner(messages);
+        return {
+          ...this.runDemoPlanner(messages),
+          isFallback: true,
+        };
       }
     }
 
     return Promise.resolve(this.runDemoPlanner(messages));
+  }
+
+  async generateEmbedding(text: string): Promise<number[]> {
+    if (this.config.mode === "openai_compatible" && this.openaiClient && this.config.embeddingModel) {
+      try {
+        const response = await this.openaiClient.embeddings.create({
+          model: this.config.embeddingModel,
+          input: text,
+          dimensions: EMBEDDING_DIMENSION,
+        });
+        const vector = response.data[0]?.embedding;
+        if (Array.isArray(vector) && vector.length === EMBEDDING_DIMENSION) {
+          return vector;
+        }
+        this.logger.warn(
+          `Embedding model ${this.config.embeddingModel} returned dimension ${vector?.length ?? 0} (expected ${EMBEDDING_DIMENSION}); falling back to deterministic embedding.`,
+        );
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        this.logger.warn(
+          `Embedding API (${this.config.embeddingModel}) failed (${reason}); falling back to deterministic embedding.`,
+        );
+      }
+    }
+
+    return buildDeterministicEmbedding(text);
   }
 
   private isAbortError(error: unknown): boolean {

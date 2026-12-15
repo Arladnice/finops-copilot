@@ -53,7 +53,7 @@ export class AnalyticsController {
     @Param("workspaceId", ParseUUIDPipe) workspaceId: string,
     @Query(new ZodValidationPipe(anomaliesQuerySchema)) query: AnomaliesQuery,
   ): Promise<AnomaliesResponse> {
-    return this.analyticsService.detectAnomalies(workspaceId, query.lookbackDays);
+    return this.analyticsService.detectAnomalies(workspaceId, query.lookbackDays, query.metric);
   }
 
   @Get("transactions")

@@ -44,6 +44,10 @@ interface AnomalyBucketRawRow {
 
 const ANALYTICS_CACHE_TTL_SEC = 60;
 
+export function utcStartOfDaysAgo(days: number, now: Date = new Date()): Date {
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - days, 0, 0, 0, 0));
+}
+
 @Injectable()
 export class AnalyticsService {
   constructor(
@@ -61,19 +65,31 @@ export class AnalyticsService {
     const sinceDate = this.daysAgo(query.periodDays);
     const segmentFilter = query.segment ?? null;
 
-    const rows = await this.prisma.$queryRaw<KpiRawRow[]>`
-      SELECT
-        COALESCE(SUM(t."amountCents"), 0)::bigint AS gross_volume_cents,
-        COALESCE(SUM(CASE WHEN t.status = 'PAID' THEN t."amountCents" ELSE 0 END), 0)::bigint AS net_revenue_cents,
-        COUNT(*) FILTER (WHERE t.status = 'FAILED')::bigint AS failed_count,
-        COUNT(*) FILTER (WHERE t.status = 'REFUNDED')::bigint AS refunded_count,
-        COUNT(*)::bigint AS total_count
-      FROM "Transaction" t
-      INNER JOIN "Customer" c ON c.id = t."customerId"
-      WHERE t."workspaceId" = ${workspaceId}
-        AND t."occurredAt" >= ${sinceDate}
-        AND (${segmentFilter}::text IS NULL OR c.segment::text = ${segmentFilter}::text)
-    `;
+    const rows = segmentFilter
+      ? await this.prisma.$queryRaw<KpiRawRow[]>`
+          SELECT
+            COALESCE(SUM(t."amountCents"), 0)::bigint AS gross_volume_cents,
+            COALESCE(SUM(CASE WHEN t.status = 'PAID' THEN t."amountCents" ELSE 0 END), 0)::bigint AS net_revenue_cents,
+            COUNT(*) FILTER (WHERE t.status = 'FAILED')::bigint AS failed_count,
+            COUNT(*) FILTER (WHERE t.status = 'REFUNDED')::bigint AS refunded_count,
+            COUNT(*)::bigint AS total_count
+          FROM "Transaction" t
+          INNER JOIN "Customer" c ON c.id = t."customerId"
+          WHERE t."workspaceId" = ${workspaceId}
+            AND t."occurredAt" >= ${sinceDate}
+            AND c.segment = ${segmentFilter}::"CustomerSegment"
+        `
+      : await this.prisma.$queryRaw<KpiRawRow[]>`
+          SELECT
+            COALESCE(SUM(t."amountCents"), 0)::bigint AS gross_volume_cents,
+            COALESCE(SUM(CASE WHEN t.status = 'PAID' THEN t."amountCents" ELSE 0 END), 0)::bigint AS net_revenue_cents,
+            COUNT(*) FILTER (WHERE t.status = 'FAILED')::bigint AS failed_count,
+            COUNT(*) FILTER (WHERE t.status = 'REFUNDED')::bigint AS refunded_count,
+            COUNT(*)::bigint AS total_count
+          FROM "Transaction" t
+          WHERE t."workspaceId" = ${workspaceId}
+            AND t."occurredAt" >= ${sinceDate}
+        `;
 
     const row = rows[0];
     const totalCount = Number(row?.total_count ?? 0n);
@@ -101,21 +117,35 @@ export class AnalyticsService {
     const sinceDate = this.daysAgo(query.periodDays);
     const segmentFilter = query.segment ?? null;
 
-    const rows = await this.prisma.$queryRaw<TimeseriesRawRow[]>`
-      SELECT
-        TO_CHAR(date_trunc('day', t."occurredAt" AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS day,
-        COALESCE(SUM(CASE WHEN t.status = 'PAID' THEN t."amountCents" ELSE 0 END), 0)::bigint AS paid_cents,
-        COUNT(*) FILTER (WHERE t.status = 'FAILED')::bigint AS failed_count,
-        COUNT(*) FILTER (WHERE t.status = 'REFUNDED')::bigint AS refunded_count,
-        COUNT(*)::bigint AS total_count
-      FROM "Transaction" t
-      INNER JOIN "Customer" c ON c.id = t."customerId"
-      WHERE t."workspaceId" = ${workspaceId}
-        AND t."occurredAt" >= ${sinceDate}
-        AND (${segmentFilter}::text IS NULL OR c.segment::text = ${segmentFilter}::text)
-      GROUP BY 1
-      ORDER BY 1 ASC
-    `;
+    const rows = segmentFilter
+      ? await this.prisma.$queryRaw<TimeseriesRawRow[]>`
+          SELECT
+            TO_CHAR(date_trunc('day', t."occurredAt" AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS day,
+            COALESCE(SUM(CASE WHEN t.status = 'PAID' THEN t."amountCents" ELSE 0 END), 0)::bigint AS paid_cents,
+            COUNT(*) FILTER (WHERE t.status = 'FAILED')::bigint AS failed_count,
+            COUNT(*) FILTER (WHERE t.status = 'REFUNDED')::bigint AS refunded_count,
+            COUNT(*)::bigint AS total_count
+          FROM "Transaction" t
+          INNER JOIN "Customer" c ON c.id = t."customerId"
+          WHERE t."workspaceId" = ${workspaceId}
+            AND t."occurredAt" >= ${sinceDate}
+            AND c.segment = ${segmentFilter}::"CustomerSegment"
+          GROUP BY 1
+          ORDER BY 1 ASC
+        `
+      : await this.prisma.$queryRaw<TimeseriesRawRow[]>`
+          SELECT
+            TO_CHAR(date_trunc('day', t."occurredAt" AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS day,
+            COALESCE(SUM(CASE WHEN t.status = 'PAID' THEN t."amountCents" ELSE 0 END), 0)::bigint AS paid_cents,
+            COUNT(*) FILTER (WHERE t.status = 'FAILED')::bigint AS failed_count,
+            COUNT(*) FILTER (WHERE t.status = 'REFUNDED')::bigint AS refunded_count,
+            COUNT(*)::bigint AS total_count
+          FROM "Transaction" t
+          WHERE t."workspaceId" = ${workspaceId}
+            AND t."occurredAt" >= ${sinceDate}
+          GROUP BY 1
+          ORDER BY 1 ASC
+        `;
 
     const response: TimeseriesResponse = {
       periodDays: query.periodDays,
@@ -229,6 +259,6 @@ export class AnalyticsService {
   }
 
   private daysAgo(days: number): Date {
-    return new Date(Date.now() - days * 86_400_000);
+    return utcStartOfDaysAgo(days);
   }
 }

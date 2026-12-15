@@ -101,6 +101,7 @@ export type AnomalySeverity = z.infer<typeof anomalySeveritySchema>;
 
 export const anomaliesQuerySchema = z.object({
   lookbackDays: z.coerce.number().int().min(7).max(90).default(14),
+  metric: anomalyMetricSchema.optional(),
 });
 export type AnomaliesQuery = z.infer<typeof anomaliesQuerySchema>;
 

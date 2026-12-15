@@ -45,8 +45,8 @@ export class ExportsService {
       { jobId, workspaceId, userId, filters },
       {
         jobId,
-        removeOnComplete: 50,
-        removeOnFail: 50,
+        removeOnComplete: { count: 10, age: 300 },
+        removeOnFail: { count: 10, age: 300 },
       },
     );
 
@@ -94,7 +94,7 @@ export class ExportsService {
       throw new NotFoundException(`Export job ${jobId} is not ready for download (status: ${status.status})`);
     }
 
-    const csv = await this.redis.getString(exportCsvKey(jobId));
+    const csv = await this.redis.getGzippedString(exportCsvKey(jobId));
     if (csv === null) {
       throw new NotFoundException(`Export file ${jobId} has expired`);
     }

@@ -10,7 +10,8 @@ import {
 import { BadRequestException, Injectable } from "@nestjs/common";
 
 import { AnalyticsService } from "../analytics/analytics.service.js";
-import { buildDeterministicEmbedding, toPgVectorLiteral } from "../llm/embedding.util.js";
+import { toPgVectorLiteral } from "../llm/embedding.util.js";
+import { LlmService } from "../llm/llm.service.js";
 import { PrismaService } from "../prisma/prisma.service.js";
 
 interface RevenueGroupRawRow {
@@ -27,6 +28,7 @@ interface RunbookSearchRawRow {
   content: string;
   vector_score: number;
   fts_score: number;
+  rrf_score: number;
 }
 
 export interface ToolExecutionResult {
@@ -80,6 +82,7 @@ export class AgentsToolsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly analyticsService: AnalyticsService,
+    private readonly llmService: LlmService,
   ) {}
 
   async executeTool(workspaceId: string, rawToolName: string, rawArgs: unknown): Promise<ToolExecutionResult> {
@@ -173,22 +176,63 @@ export class AgentsToolsService {
   }
 
   private async searchRunbooks(workspaceId: string, query: string, limit: number): Promise<Record<string, unknown>> {
-    const embeddingLiteral = toPgVectorLiteral(buildDeterministicEmbedding(query));
+    const embedding = await this.llmService.generateEmbedding(query);
+    const embeddingLiteral = toPgVectorLiteral(embedding);
 
     const rows = await this.prisma.$queryRaw<RunbookSearchRawRow[]>`
+      WITH vec_ranked AS (
+        SELECT
+          sub.id,
+          sub.title,
+          sub.content,
+          sub.vector_score,
+          ROW_NUMBER() OVER () AS vec_rank
+        FROM (
+          SELECT
+            id,
+            title,
+            content,
+            (1 - (embedding <=> ${embeddingLiteral}::vector))::float8 AS vector_score
+          FROM "RunbookChunk"
+          WHERE "workspaceId" = ${workspaceId}
+            AND embedding IS NOT NULL
+          ORDER BY embedding <=> ${embeddingLiteral}::vector ASC
+          LIMIT 20
+        ) sub
+      ),
+      fts_ranked AS (
+        SELECT
+          sub.id,
+          sub.title,
+          sub.content,
+          sub.fts_score,
+          ROW_NUMBER() OVER (ORDER BY sub.fts_score DESC) AS fts_rank
+        FROM (
+          SELECT
+            id,
+            title,
+            content,
+            ts_rank_cd(to_tsvector('simple', title || ' ' || content), plainto_tsquery('simple', ${query}))::float8 AS fts_score
+          FROM "RunbookChunk"
+          WHERE "workspaceId" = ${workspaceId}
+            AND to_tsvector('simple', title || ' ' || content) @@ plainto_tsquery('simple', ${query})
+          ORDER BY fts_score DESC
+          LIMIT 20
+        ) sub
+      )
       SELECT
-        id,
-        title,
-        content,
-        (1 - (embedding <=> ${embeddingLiteral}::vector))::float8 AS vector_score,
-        ts_rank_cd(to_tsvector('simple', title || ' ' || content), plainto_tsquery('simple', ${query}))::float8 AS fts_score
-      FROM "RunbookChunk"
-      WHERE "workspaceId" = ${workspaceId}
-        AND embedding IS NOT NULL
-      ORDER BY (
-        (1 - (embedding <=> ${embeddingLiteral}::vector)) * 0.65 +
-        ts_rank_cd(to_tsvector('simple', title || ' ' || content), plainto_tsquery('simple', ${query})) * 0.35
-      ) DESC
+        COALESCE(v.id, f.id) AS id,
+        COALESCE(v.title, f.title) AS title,
+        COALESCE(v.content, f.content) AS content,
+        COALESCE(v.vector_score, 0)::float8 AS vector_score,
+        COALESCE(f.fts_score, 0)::float8 AS fts_score,
+        (
+          COALESCE(1.0 / (60.0 + v.vec_rank), 0.0) +
+          COALESCE(1.0 / (60.0 + f.fts_rank), 0.0)
+        )::float8 AS rrf_score
+      FROM vec_ranked v
+      FULL OUTER JOIN fts_ranked f ON v.id = f.id
+      ORDER BY rrf_score DESC, vector_score DESC
       LIMIT ${limit}
     `;
 
@@ -200,6 +244,7 @@ export class AgentsToolsService {
         content: r.content,
         vectorScore: Number(r.vector_score.toFixed(4)),
         ftsScore: Number(r.fts_score.toFixed(4)),
+        rrfScore: Number(r.rrf_score.toFixed(6)),
       })),
     };
   }

@@ -126,6 +126,8 @@ export const agentSseEventSchema = z.discriminatedUnion("type", [
     runId: z.string(),
     totalTokens: z.number().int().nonnegative(),
     durationMs: z.number().nonnegative(),
+    fallbackUsed: z.boolean().optional(),
+    providerModel: z.string().optional(),
   }),
   z.object({
     type: z.literal("run.cancelled"),

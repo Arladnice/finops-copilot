@@ -29,6 +29,7 @@ export interface ApiEnvConfig {
   accessTokenTtlSec: number;
   refreshTokenTtlSec: number;
   llmDailyLimitPerIp: number;
+  enableSwagger: boolean;
 }
 
 export function parseCorsOrigins(raw: string): string | string[] {
@@ -56,5 +57,6 @@ export function getApiEnv(env: NodeJS.ProcessEnv = process.env): ApiEnvConfig {
     accessTokenTtlSec: 15 * 60,
     refreshTokenTtlSec: 7 * 24 * 60 * 60,
     llmDailyLimitPerIp: Number(env.LLM_DAILY_LIMIT_PER_IP ?? 5),
+    enableSwagger: env.ENABLE_SWAGGER?.trim().toLowerCase() !== "false",
   };
 }

@@ -8,6 +8,13 @@ describe("getApiEnv", () => {
     expect(getApiEnv({ PORT: "", API_PORT: "4500" }).port).toBe(4500);
     expect(getApiEnv({}).port).toBe(4000);
   });
+
+  it("enables Swagger by default and disables it only when ENABLE_SWAGGER=false", () => {
+    expect(getApiEnv({}).enableSwagger).toBe(true);
+    expect(getApiEnv({ ENABLE_SWAGGER: "true" }).enableSwagger).toBe(true);
+    expect(getApiEnv({ ENABLE_SWAGGER: "false" }).enableSwagger).toBe(false);
+    expect(getApiEnv({ ENABLE_SWAGGER: "FALSE" }).enableSwagger).toBe(false);
+  });
 });
 
 describe("parseCorsOrigins", () => {

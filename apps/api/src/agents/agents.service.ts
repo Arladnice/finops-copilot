@@ -6,8 +6,10 @@ import {
   emitWidgetInputSchema,
   type PaginationQuery,
   toolNameSchema,
+  type WorkspaceRole,
 } from "@finops/shared";
 import {
+  ForbiddenException,
   HttpException,
   HttpStatus,
   Injectable,
@@ -15,9 +17,11 @@ import {
   type MessageEvent,
   NotFoundException,
   type OnModuleDestroy,
+  type OnModuleInit,
 } from "@nestjs/common";
 import { AgentRunStatus, type Prisma } from "@prisma/client";
 import { ReplaySubject, from, map, type Observable } from "rxjs";
+import { ZodError } from "zod";
 
 import { AGENT_OPENAI_TOOLS, AGENT_SYSTEM_PROMPT } from "./agent-tools.definitions.js";
 import { AgentsToolsService } from "./agents-tools.service.js";
@@ -36,9 +40,10 @@ interface ActiveRunEntry {
 
 const MAX_AGENT_STEPS = 6;
 const STREAM_RETAIN_MS = 5 * 60 * 1000;
+const STALE_RUNNING_THRESHOLD_MS = 10 * 60 * 1000;
 
 @Injectable()
-export class AgentsService implements OnModuleDestroy {
+export class AgentsService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AgentsService.name);
   private readonly activeRuns = new Map<string, ActiveRunEntry>();
 
@@ -49,6 +54,29 @@ export class AgentsService implements OnModuleDestroy {
     private readonly llmService: LlmService,
     private readonly toolsService: AgentsToolsService,
   ) {}
+
+  async onModuleInit(): Promise<void> {
+    const staleCutoff = new Date(Date.now() - STALE_RUNNING_THRESHOLD_MS);
+    try {
+      const result = await this.prisma.agentRun.updateMany({
+        where: {
+          status: AgentRunStatus.RUNNING,
+          createdAt: { lt: staleCutoff },
+        },
+        data: {
+          status: AgentRunStatus.FAILED,
+          summary: "Запуск прерван из-за перезапуска сервера или превышения времени ожидания.",
+          finishedAt: new Date(),
+        },
+      });
+      if (result.count > 0) {
+        this.logger.warn(`Recovered ${result.count} stale RUNNING agent run(s) older than 10 minutes to FAILED.`);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`Failed to recover stale RUNNING agent runs on startup: ${message}`);
+    }
+  }
 
   onModuleDestroy(): void {
     for (const entry of this.activeRuns.values()) {
@@ -177,6 +205,44 @@ export class AgentsService implements OnModuleDestroy {
     return this.mapRunToDto(run);
   }
 
+  async deleteRun(runId: string, workspaceId: string, userId: string, role: WorkspaceRole): Promise<{ ok: true }> {
+    const run = await this.prisma.agentRun.findUnique({
+      where: { id: runId },
+      select: { id: true, workspaceId: true, userId: true },
+    });
+
+    if (!run || run.workspaceId !== workspaceId) {
+      throw new NotFoundException(`Agent run ${runId} not found`);
+    }
+
+    if (role !== "OWNER" && run.userId !== userId) {
+      throw new ForbiddenException("Only workspace OWNER or the run author can delete this run");
+    }
+
+    const active = this.activeRuns.get(runId);
+    if (active) {
+      active.abortController.abort();
+      if (active.cleanupTimer) {
+        clearTimeout(active.cleanupTimer);
+      }
+      active.subject.complete();
+      this.activeRuns.delete(runId);
+    }
+
+    await this.prisma.agentRun.delete({
+      where: { id: runId },
+    });
+
+    await this.auditService.record({
+      workspaceId,
+      userId,
+      action: "agent.run.deleted",
+      metaJson: { runId },
+    });
+
+    return { ok: true };
+  }
+
   async streamRun(runId: string, workspaceId?: string): Promise<Observable<MessageEvent>> {
     const run = await this.prisma.agentRun.findUnique({
       where: { id: runId },
@@ -224,6 +290,7 @@ export class AgentsService implements OnModuleDestroy {
     let totalTokens = 0;
     let stepIndex = 0;
     let finalSummary = "";
+    let isFallbackUsed = false;
 
     try {
       for (let turn = 0; turn < MAX_AGENT_STEPS; turn += 1) {
@@ -239,6 +306,9 @@ export class AgentsService implements OnModuleDestroy {
         });
 
         const llmTurn = await this.llmService.runCompletionStep(messages, AGENT_OPENAI_TOOLS, signal);
+        if (llmTurn.isFallback) {
+          isFallbackUsed = true;
+        }
         totalTokens += llmTurn.totalTokens;
 
         if (llmTurn.toolCalls.length > 0) {
@@ -264,41 +334,79 @@ export class AgentsService implements OnModuleDestroy {
             }
 
             const toolStart = Date.now();
-            const result = await this.toolsService.executeTool(workspaceId, call.name, parsedArgs);
-            const toolDurationMs = Date.now() - toolStart;
+            try {
+              const result = await this.toolsService.executeTool(workspaceId, call.name, parsedArgs);
+              const toolDurationMs = Date.now() - toolStart;
 
-            await this.prisma.agentStep.create({
-              data: {
-                runId,
-                stepIndex: currentStep,
-                toolName: result.tool,
-                inputJson: result.validatedInput as Prisma.InputJsonValue,
-                outputJson: result.output as Prisma.InputJsonValue,
-                durationMs: toolDurationMs,
-              },
-            });
+              await this.prisma.agentStep.create({
+                data: {
+                  runId,
+                  stepIndex: currentStep,
+                  toolName: result.tool,
+                  inputJson: result.validatedInput as Prisma.InputJsonValue,
+                  outputJson: result.output as Prisma.InputJsonValue,
+                  durationMs: toolDurationMs,
+                },
+              });
 
-            subject.next({
-              type: "tool.finished",
-              runId,
-              tool: result.tool,
-              durationMs: toolDurationMs,
-            });
-
-            if (result.widget) {
               subject.next({
-                type: "artifact.created",
+                type: "tool.finished",
                 runId,
-                widget: result.widget,
+                tool: result.tool,
+                durationMs: toolDurationMs,
+              });
+
+              if (result.widget) {
+                subject.next({
+                  type: "artifact.created",
+                  runId,
+                  widget: result.widget,
+                });
+              }
+
+              messages.push({
+                role: "tool",
+                toolCallId: call.id,
+                toolName: result.tool,
+                content: JSON.stringify(result.output),
+              });
+            } catch (toolError) {
+              if (signal.aborted || (toolError instanceof Error && toolError.name === "AbortError")) {
+                throw toolError;
+              }
+              const toolDurationMs = Date.now() - toolStart;
+              const errorMessage = this.formatToolError(toolError);
+              const errorPayload = { error: errorMessage };
+
+              this.logger.warn(`Tool "${call.name}" failed in run ${runId}: ${errorMessage}`);
+
+              await this.prisma.agentStep.create({
+                data: {
+                  runId,
+                  stepIndex: currentStep,
+                  toolName: parsedToolName.success ? parsedToolName.data : call.name,
+                  inputJson: parsedArgs as Prisma.InputJsonValue,
+                  outputJson: errorPayload,
+                  durationMs: toolDurationMs,
+                },
+              });
+
+              if (parsedToolName.success) {
+                subject.next({
+                  type: "tool.finished",
+                  runId,
+                  tool: parsedToolName.data,
+                  durationMs: toolDurationMs,
+                });
+              }
+
+              messages.push({
+                role: "tool",
+                toolCallId: call.id,
+                toolName: parsedToolName.success ? parsedToolName.data : call.name,
+                content: JSON.stringify(errorPayload),
               });
             }
-
-            messages.push({
-              role: "tool",
-              toolCallId: call.id,
-              toolName: result.tool,
-              content: JSON.stringify(result.output),
-            });
           }
 
           continue;
@@ -318,6 +426,8 @@ export class AgentsService implements OnModuleDestroy {
       this.throwIfAborted(signal);
 
       const durationMs = Date.now() - startedAt;
+      const providerModel = isFallbackUsed ? "demo-simulator" : this.llmService.getConfig().model;
+
       await this.prisma.agentRun.update({
         where: { id: runId },
         data: {
@@ -333,7 +443,7 @@ export class AgentsService implements OnModuleDestroy {
         workspaceId,
         userId,
         action: "agent.run.completed",
-        metaJson: { runId, totalTokens, durationMs },
+        metaJson: { runId, totalTokens, durationMs, fallbackUsed: isFallbackUsed, providerModel },
       });
 
       subject.next({
@@ -341,18 +451,24 @@ export class AgentsService implements OnModuleDestroy {
         runId,
         totalTokens,
         durationMs,
+        fallbackUsed: isFallbackUsed,
+        providerModel,
       });
     } catch (error) {
       if (signal.aborted || (error instanceof Error && error.name === "AbortError")) {
         const durationMs = Date.now() - startedAt;
-        await this.prisma.agentRun.update({
-          where: { id: runId },
-          data: {
-            status: AgentRunStatus.CANCELLED,
-            durationMs,
-            finishedAt: new Date(),
-          },
-        });
+        try {
+          await this.prisma.agentRun.update({
+            where: { id: runId },
+            data: {
+              status: AgentRunStatus.CANCELLED,
+              durationMs,
+              finishedAt: new Date(),
+            },
+          });
+        } catch {
+          // Run may have been deleted concurrently while aborting
+        }
         subject.next({
           type: "run.cancelled",
           runId,
@@ -361,15 +477,19 @@ export class AgentsService implements OnModuleDestroy {
       } else {
         const message = error instanceof Error ? error.message : "Unknown agent error";
         const durationMs = Date.now() - startedAt;
-        await this.prisma.agentRun.update({
-          where: { id: runId },
-          data: {
-            status: AgentRunStatus.FAILED,
-            durationMs,
-            summary: message,
-            finishedAt: new Date(),
-          },
-        });
+        try {
+          await this.prisma.agentRun.update({
+            where: { id: runId },
+            data: {
+              status: AgentRunStatus.FAILED,
+              durationMs,
+              summary: message,
+              finishedAt: new Date(),
+            },
+          });
+        } catch {
+          // Run may have been deleted concurrently
+        }
         subject.next({
           type: "run.failed",
           runId,
@@ -477,11 +597,6 @@ export class AgentsService implements OnModuleDestroy {
 
   private async consumeQuota(workspaceId: string, dailyAiQuota: number, clientIp: string): Promise<number> {
     const today = new Date().toISOString().slice(0, 10);
-    const wsKey = `quota:ws:${workspaceId}:${today}`;
-    const used = await this.redis.incrementWithTtl(wsKey, 86_400);
-    if (used > dailyAiQuota) {
-      throw new HttpException(`Daily workspace AI quota exceeded (${dailyAiQuota}/day)`, HttpStatus.TOO_MANY_REQUESTS);
-    }
 
     if (this.llmService.getConfig().mode === "openai_compatible") {
       const ipLimit = getApiEnv().llmDailyLimitPerIp;
@@ -490,6 +605,12 @@ export class AgentsService implements OnModuleDestroy {
       if (ipUsed > ipLimit) {
         throw new HttpException(`Daily LLM rate limit per IP exceeded (${ipLimit}/day)`, HttpStatus.TOO_MANY_REQUESTS);
       }
+    }
+
+    const wsKey = `quota:ws:${workspaceId}:${today}`;
+    const used = await this.redis.incrementWithTtl(wsKey, 86_400);
+    if (used > dailyAiQuota) {
+      throw new HttpException(`Daily workspace AI quota exceeded (${dailyAiQuota}/day)`, HttpStatus.TOO_MANY_REQUESTS);
     }
 
     return Math.max(0, dailyAiQuota - used);
@@ -533,6 +654,16 @@ export class AgentsService implements OnModuleDestroy {
           }
         : {}),
     };
+  }
+
+  private formatToolError(error: unknown): string {
+    if (error instanceof ZodError) {
+      const details = error.issues
+        .map((issue) => `${issue.path.length > 0 ? `${issue.path.join(".")}: ` : ""}${issue.message}`)
+        .join("; ");
+      return `Invalid tool arguments: ${details}`;
+    }
+    return error instanceof Error ? error.message : String(error);
   }
 
   private parseToolArgs(raw: string): Record<string, unknown> {

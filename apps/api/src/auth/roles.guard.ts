@@ -60,14 +60,11 @@ export class RolesGuard implements CanActivate {
 
   private async resolveWorkspaceId(request: AuthenticatedRequest): Promise<string | null> {
     const paramWorkspaceId = request.params.workspaceId;
-    if (typeof paramWorkspaceId === "string" && paramWorkspaceId.length > 0) {
-      return paramWorkspaceId;
-    }
-
+    const normalizedParamWorkspaceId =
+      typeof paramWorkspaceId === "string" && paramWorkspaceId.length > 0 ? paramWorkspaceId : null;
     const headerWorkspaceId = request.headers["x-workspace-id"];
-    if (typeof headerWorkspaceId === "string" && headerWorkspaceId.length > 0) {
-      return headerWorkspaceId;
-    }
+    const normalizedHeaderWorkspaceId =
+      typeof headerWorkspaceId === "string" && headerWorkspaceId.length > 0 ? headerWorkspaceId : null;
 
     const paramRunId = request.params.runId;
     if (typeof paramRunId === "string" && paramRunId.length > 0) {
@@ -78,7 +75,21 @@ export class RolesGuard implements CanActivate {
       if (!run) {
         throw new NotFoundException(`Agent run ${paramRunId} not found`);
       }
+      if (normalizedParamWorkspaceId && normalizedParamWorkspaceId !== run.workspaceId) {
+        throw new ForbiddenException("Workspace path parameter does not match the requested agent run");
+      }
+      if (normalizedHeaderWorkspaceId && normalizedHeaderWorkspaceId !== run.workspaceId) {
+        throw new ForbiddenException("Workspace header does not match the requested agent run");
+      }
       return run.workspaceId;
+    }
+
+    if (normalizedParamWorkspaceId) {
+      return normalizedParamWorkspaceId;
+    }
+
+    if (normalizedHeaderWorkspaceId) {
+      return normalizedHeaderWorkspaceId;
     }
 
     return null;

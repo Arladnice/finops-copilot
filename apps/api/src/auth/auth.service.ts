@@ -1,5 +1,5 @@
 import { type AuthTokensResponse, type AuthUserDto, type LoginRequest, type RefreshRequest } from "@finops/shared";
-import { Injectable, UnauthorizedException } from "@nestjs/common";
+import { HttpException, HttpStatus, Injectable, Logger, UnauthorizedException } from "@nestjs/common";
 
 import { findUserWithMemberships, mapUserToAuthDto } from "./auth-user.mapper.js";
 import { signAccessToken, signRefreshToken, verifyRefreshToken } from "./jwt.util.js";
@@ -9,15 +9,22 @@ import { getApiEnv } from "../common/env.js";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { RedisService } from "../redis/redis.service.js";
 
+const LOGIN_RATE_LIMIT_MAX_ATTEMPTS = 30;
+const LOGIN_RATE_LIMIT_WINDOW_SEC = 5 * 60;
+
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
     private readonly auditService: AuditService,
   ) {}
 
-  async login(dto: LoginRequest): Promise<AuthTokensResponse> {
+  async login(dto: LoginRequest, clientIp = "unknown"): Promise<AuthTokensResponse> {
+    await this.enforceLoginRateLimit(clientIp);
+
     const email = dto.email.trim().toLowerCase();
     const user = await findUserWithMemberships(this.prisma, { email });
 
@@ -54,12 +61,10 @@ export class AuthService {
     }
 
     const redisKey = this.refreshKey(claims.sub, claims.jti);
-    const activeToken = await this.redis.getString(redisKey);
+    const activeToken = await this.redis.getAndDelete(redisKey);
     if (!activeToken) {
       throw new UnauthorizedException("Refresh token has been revoked or expired");
     }
-
-    await this.redis.deleteKey(redisKey);
 
     const user = await findUserWithMemberships(this.prisma, { id: claims.sub });
     if (!user) {
@@ -96,5 +101,24 @@ export class AuthService {
 
   private refreshKey(userId: string, jti: string): string {
     return `refresh:${userId}:${jti}`;
+  }
+
+  private async enforceLoginRateLimit(clientIp: string): Promise<void> {
+    const rateLimitKey = `ratelimit:auth:login:${clientIp}`;
+    let attempts: number;
+    try {
+      attempts = await this.redis.incrementWithTtl(rateLimitKey, LOGIN_RATE_LIMIT_WINDOW_SEC);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`Failed to check login rate limit for IP ${clientIp}: ${message}`);
+      return;
+    }
+
+    if (attempts > LOGIN_RATE_LIMIT_MAX_ATTEMPTS) {
+      throw new HttpException(
+        `Too many login attempts (${LOGIN_RATE_LIMIT_MAX_ATTEMPTS} per ${LOGIN_RATE_LIMIT_WINDOW_SEC / 60} min). Please try again later.`,
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
   }
 }

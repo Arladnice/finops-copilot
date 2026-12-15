@@ -5,6 +5,7 @@ export interface LlmConfig {
   baseUrl: string;
   apiKey: string;
   model: string;
+  embeddingModel?: string;
 }
 
 export interface LlmToolCall {
@@ -19,6 +20,7 @@ export interface LlmTurnResult {
   toolCalls: LlmToolCall[];
   totalTokens: number;
   extraContent?: Record<string, unknown>;
+  isFallback?: boolean;
 }
 
 export type LlmChatMessage =

@@ -11,6 +11,8 @@ import {
 import {
   Body,
   Controller,
+  Delete,
+  ForbiddenException,
   Get,
   HttpCode,
   HttpStatus,
@@ -86,6 +88,23 @@ export class WorkspaceAgentsController {
     return this.agentsService.cancelRun(runId, user.id, workspaceId);
   }
 
+  @Delete(":runId")
+  @HttpCode(HttpStatus.OK)
+  @Roles("OWNER", "ANALYST", "VIEWER")
+  @ApiOperation({ summary: "Delete an AI Copilot run (OWNER or run author only)" })
+  async deleteRun(
+    @Param("workspaceId", ParseUUIDPipe) workspaceId: string,
+    @Param("runId", ParseUUIDPipe) runId: string,
+    @CurrentUser() user: AuthUserDto,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<{ ok: true }> {
+    const role = req.workspaceMembership?.role;
+    if (!role) {
+      throw new ForbiddenException("Workspace membership context is required");
+    }
+    return this.agentsService.deleteRun(runId, workspaceId, user.id, role);
+  }
+
   @Sse(":runId/stream")
   @Roles("OWNER", "ANALYST", "VIEWER")
   @ApiOperation({ summary: "Stream AI Copilot steps, artifacts, and text deltas over SSE" })
@@ -107,8 +126,8 @@ export class RunStreamController {
   @Get(":runId")
   @Roles("OWNER", "ANALYST", "VIEWER")
   @ApiOperation({ summary: "Get AI Copilot run details by runId" })
-  async getRun(@Param("runId", ParseUUIDPipe) runId: string): Promise<AgentRunDto> {
-    return this.agentsService.getRun(runId);
+  async getRun(@Param("runId", ParseUUIDPipe) runId: string, @Req() req: AuthenticatedRequest): Promise<AgentRunDto> {
+    return this.agentsService.getRun(runId, this.requireWorkspaceId(req));
   }
 
   @Post(":runId/cancel")
@@ -118,14 +137,26 @@ export class RunStreamController {
   async cancelRun(
     @Param("runId", ParseUUIDPipe) runId: string,
     @CurrentUser() user: AuthUserDto,
+    @Req() req: AuthenticatedRequest,
   ): Promise<AgentRunDto> {
-    return this.agentsService.cancelRun(runId, user.id);
+    return this.agentsService.cancelRun(runId, user.id, this.requireWorkspaceId(req));
   }
 
   @Sse(":runId/stream")
   @Roles("OWNER", "ANALYST", "VIEWER")
   @ApiOperation({ summary: "Stream AI Copilot run events over SSE by runId" })
-  streamRun(@Param("runId", ParseUUIDPipe) runId: string): Promise<Observable<MessageEvent>> {
-    return this.agentsService.streamRun(runId);
+  streamRun(
+    @Param("runId", ParseUUIDPipe) runId: string,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<Observable<MessageEvent>> {
+    return this.agentsService.streamRun(runId, this.requireWorkspaceId(req));
+  }
+
+  private requireWorkspaceId(req: AuthenticatedRequest): string {
+    const workspaceId = req.workspaceMembership?.workspaceId;
+    if (!workspaceId) {
+      throw new ForbiddenException("Workspace context is required for this operation");
+    }
+    return workspaceId;
   }
 }

@@ -102,7 +102,7 @@ export class ExportsProcessor extends WorkerHost {
       }
 
       const csvContent = `\uFEFF${lines.join("\n")}\n`;
-      await this.redis.setString(exportCsvKey(jobId), csvContent, EXPORT_TTL_SECONDS);
+      await this.redis.setGzippedString(exportCsvKey(jobId), csvContent, EXPORT_TTL_SECONDS);
 
       const completedMeta: ExportJobDto = {
         jobId,
