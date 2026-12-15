@@ -85,21 +85,21 @@ function ChartHeader({
   activeCoord: ChartCoordinate | null;
   valueFormatter: (value: number) => string;
 }) {
-  if (!title && !activeCoord) {
-    return null;
-  }
-
   return (
-    <div className="flex items-center justify-between gap-2 text-xs">
-      <span className="font-medium text-slate-300">{title ?? ""}</span>
-      {activeCoord ? (
-        <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-[11px] text-slate-200">
-          {activeCoord.point.label}: {valueFormatter(activeCoord.point.value)}
-          {activeCoord.point.hint ? ` · ${activeCoord.point.hint}` : ""}
-        </span>
-      ) : (
-        <span className="text-[11px] text-slate-500">Наведите на точку для деталей</span>
-      )}
+    <div className="space-y-1 text-xs">
+      {title ? <div className="font-medium text-slate-300">{title}</div> : null}
+      <div className="flex h-6 items-center justify-end">
+        {activeCoord ? (
+          <span className="inline-flex h-6 max-w-full items-center truncate rounded bg-slate-800 px-2 font-mono text-[11px] whitespace-nowrap text-slate-200 tabular-nums">
+            {activeCoord.point.label}: {valueFormatter(activeCoord.point.value)}
+            {activeCoord.point.hint ? ` · ${activeCoord.point.hint}` : ""}
+          </span>
+        ) : (
+          <span className="inline-flex h-6 items-center text-[11px] whitespace-nowrap text-slate-500">
+            Наведите на точку для деталей
+          </span>
+        )}
+      </div>
     </div>
   );
 }
@@ -140,6 +140,7 @@ export function AnalyticsChart({
           className="h-auto w-full select-none"
           role="img"
           aria-label={title ?? "График"}
+          onMouseLeave={() => setHoveredIndex(null)}
         >
           <defs>
             <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
@@ -180,13 +181,12 @@ export function AnalyticsChart({
                       strokeWidth={isHovered ? 2 : 0}
                     />
                     <rect
-                      x={c.x - Math.max(10, geometry.innerWidth / series.length / 2)}
+                      x={c.x - Math.max(10, geometry.innerWidth / Math.max(series.length - 1, 1) / 2)}
                       y={geometry.padTop}
-                      width={Math.max(20, geometry.innerWidth / series.length)}
+                      width={Math.max(20, geometry.innerWidth / Math.max(series.length - 1, 1))}
                       height={geometry.innerHeight}
                       fill="transparent"
                       onMouseEnter={() => setHoveredIndex(idx)}
-                      onMouseLeave={() => setHoveredIndex(null)}
                     />
                   </g>
                 );
@@ -195,15 +195,19 @@ export function AnalyticsChart({
           ) : (
             geometry.coordinates.map((c, idx) => {
               const slotWidth = geometry.innerWidth / series.length;
-              const barX = geometry.padX + idx * slotWidth + (slotWidth - barWidth) / 2;
+              const slotX = geometry.padX + idx * slotWidth;
+              const barX = slotX + (slotWidth - barWidth) / 2;
               const barHeight = Math.max(2, (c.point.value / geometry.safeMax) * geometry.innerHeight);
               const barY = geometry.padTop + geometry.innerHeight - barHeight;
               return (
-                <g
-                  key={`${c.point.label}-${c.x.toFixed(1)}`}
-                  onMouseEnter={() => setHoveredIndex(idx)}
-                  onMouseLeave={() => setHoveredIndex(null)}
-                >
+                <g key={`${c.point.label}-${c.x.toFixed(1)}`} onMouseEnter={() => setHoveredIndex(idx)}>
+                  <rect
+                    x={slotX}
+                    y={geometry.padTop}
+                    width={slotWidth}
+                    height={geometry.innerHeight}
+                    fill="transparent"
+                  />
                   <rect
                     x={barX}
                     y={barY}
