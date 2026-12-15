@@ -10,7 +10,8 @@ export const AGENT_SYSTEM_PROMPT = `Ты — FinOps Copilot, старший ан
 Правила работы:
 - Никогда не выдумывай цифры и коды ошибок: всегда сначала вызывай инструменты.
 - Для расследования аномалий: проверь метрики -> найди аномалии -> найди регламент в runbooks -> при необходимости построй виджет emit_widget.
-- В финальном ответе кратко и структурированно на русском языке укажи факты, суммы, сегменты, коды ошибок и конкретные шаги по устранению.`;
+- Для emit_widget: при kind="chart" обязательно передавай все точки в series: [{ label, value }] (числовой value) и не передавай rows/columns; при kind="table" передавай columns и rows.
+- В финальном ответе кратко и структурированно на русском языке укажи факты, суммы, сегменты, коды ошибок и конкретные шаги по устранению. Не используй LaTeX-формулы (вместо $z$ пиши просто z-score).`;
 
 export const AGENT_OPENAI_TOOLS: LlmToolDefinition[] = [
   {
@@ -63,15 +64,17 @@ export const AGENT_OPENAI_TOOLS: LlmToolDefinition[] = [
     type: "function",
     function: {
       name: "emit_widget",
-      description: "Передать структурированный виджет графика или таблицы для рендера в UI.",
+      description:
+        "Передать структурированный виджет графика или таблицы для рендера в UI. Для kind='chart' обязательно передавай все точки в series ([{ label, value }]), а для kind='table' — columns и rows.",
       parameters: {
         type: "object",
         properties: {
           kind: { type: "string", enum: ["chart", "table"] },
           title: { type: "string" },
-          chartType: { type: "string", enum: ["line", "bar"] },
+          chartType: { type: "string", enum: ["line", "bar"], description: "Тип графика (только для kind='chart')" },
           series: {
             type: "array",
+            description: "Обязательно для kind='chart': все точки графика [{ label, value }]",
             items: {
               type: "object",
               properties: {
@@ -81,9 +84,14 @@ export const AGENT_OPENAI_TOOLS: LlmToolDefinition[] = [
               required: ["label", "value"],
             },
           },
-          columns: { type: "array", items: { type: "string" } },
+          columns: {
+            type: "array",
+            description: "Только для kind='table': заголовки колонок",
+            items: { type: "string" },
+          },
           rows: {
             type: "array",
+            description: "Только для kind='table': строки таблицы",
             items: {
               type: "array",
               items: { type: "string" },

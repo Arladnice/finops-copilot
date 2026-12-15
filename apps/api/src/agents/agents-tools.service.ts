@@ -36,6 +36,45 @@ export interface ToolExecutionResult {
   widget?: AgentWidget;
 }
 
+export function normalizeEmitWidgetArgs(rawArgs: unknown): unknown {
+  if (!rawArgs || typeof rawArgs !== "object" || Array.isArray(rawArgs)) {
+    return rawArgs;
+  }
+
+  const record = rawArgs as Record<string, unknown>;
+  if (record.kind !== "chart") {
+    return rawArgs;
+  }
+
+  const currentSeries = Array.isArray(record.series) ? record.series : [];
+  const rawRows = Array.isArray(record.rows) ? record.rows : [];
+
+  let resolvedSeries = currentSeries;
+  if (currentSeries.length <= 1 && rawRows.length >= 2) {
+    const converted: Array<{ label: string; value: number }> = [];
+    for (const row of rawRows) {
+      if (!Array.isArray(row) || row.length < 2) {
+        continue;
+      }
+      const label = String(row[0] ?? "").trim();
+      const numeric = Number(String(row[1] ?? "").replace(/[%$,\s]/g, ""));
+      if (label.length > 0 && Number.isFinite(numeric)) {
+        converted.push({ label, value: numeric });
+      }
+    }
+    if (converted.length > currentSeries.length) {
+      resolvedSeries = converted;
+    }
+  }
+
+  return {
+    kind: "chart",
+    title: record.title,
+    chartType: record.chartType === "line" || record.chartType === "bar" ? record.chartType : "bar",
+    series: resolvedSeries,
+  };
+}
+
 @Injectable()
 export class AgentsToolsService {
   constructor(
@@ -76,7 +115,7 @@ export class AgentsToolsService {
         return { tool, validatedInput: input, output };
       }
       case "emit_widget": {
-        const widget = emitWidgetInputSchema.parse(rawArgs);
+        const widget = emitWidgetInputSchema.parse(normalizeEmitWidgetArgs(rawArgs));
         return {
           tool,
           validatedInput: widget as unknown as Record<string, unknown>,
