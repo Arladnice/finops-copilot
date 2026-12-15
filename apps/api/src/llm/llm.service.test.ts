@@ -1,9 +1,28 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { LlmService, resolveLlmConfig } from "./llm.service.js";
 import { type LlmChatMessage } from "./llm.types.js";
+import { AGENT_OPENAI_TOOLS } from "../agents/agent-tools.definitions.js";
 
 describe("LlmService", () => {
+  const originalEnv = {
+    LLM_MODE: process.env.LLM_MODE,
+    LLM_BASE_URL: process.env.LLM_BASE_URL,
+    LLM_API_KEY: process.env.LLM_API_KEY,
+    LLM_MODEL: process.env.LLM_MODEL,
+  };
+
+  afterEach(() => {
+    for (const [key, value] of Object.entries(originalEnv)) {
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
+    vi.restoreAllMocks();
+  });
+
   it("defaults to demo mode when credentials are missing", () => {
     const cfg = resolveLlmConfig({ LLM_MODE: "openai_compatible", LLM_MODEL: "" });
     expect(cfg.mode).toBe("demo");
@@ -77,5 +96,53 @@ describe("LlmService", () => {
     const finalStep = await service.runCompletionStep(messages, []);
     expect(finalStep.toolCalls).toHaveLength(0);
     expect(finalStep.text).toContain("3ds_challenge_timeout");
+  });
+
+  it("falls back to demo-simulator when openai_compatible provider fails with non-abort error", async () => {
+    process.env.LLM_MODE = "openai_compatible";
+    process.env.LLM_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/";
+    process.env.LLM_API_KEY = "test-key";
+    process.env.LLM_MODEL = "gemini-2.5-flash";
+
+    const service = new LlmService();
+    const internal = service as unknown as {
+      openaiClient: { chat: { completions: { create: (...args: unknown[]) => Promise<unknown> } } };
+    };
+    vi.spyOn(internal.openaiClient.chat.completions, "create").mockRejectedValue(new Error("429 Rate limit exceeded"));
+
+    const result = await service.runCompletionStep(
+      [{ role: "user", content: "Почему выросли отказы в Enterprise?" }],
+      AGENT_OPENAI_TOOLS,
+    );
+
+    expect(result.toolCalls[0]?.name).toBe("query_revenue_metrics");
+  });
+
+  it("rethrows abort errors without falling back to demo-simulator", async () => {
+    process.env.LLM_MODE = "openai_compatible";
+    process.env.LLM_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/";
+    process.env.LLM_API_KEY = "test-key";
+    process.env.LLM_MODEL = "gemini-2.5-flash";
+
+    const service = new LlmService();
+    const internal = service as unknown as {
+      openaiClient: { chat: { completions: { create: (...args: unknown[]) => Promise<unknown> } } };
+    };
+    const abortError = new Error("Aborted");
+    abortError.name = "AbortError";
+    vi.spyOn(internal.openaiClient.chat.completions, "create").mockRejectedValue(abortError);
+
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(
+      service.runCompletionStep([{ role: "user", content: "Тест отмены" }], AGENT_OPENAI_TOOLS, controller.signal),
+    ).rejects.toThrow("Aborted");
+  });
+
+  it("defines Gemini-compatible tool schemas without additionalProperties", () => {
+    for (const tool of AGENT_OPENAI_TOOLS) {
+      expect(tool.function.parameters).not.toHaveProperty("additionalProperties");
+    }
   });
 });

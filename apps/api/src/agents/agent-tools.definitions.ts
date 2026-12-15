@@ -17,15 +17,15 @@ export const AGENT_OPENAI_TOOLS: LlmToolDefinition[] = [
     type: "function",
     function: {
       name: "query_revenue_metrics",
-      description: "Получить агрегированные метрики выручки, отказов и возвратов из PostgreSQL.",
+      description:
+        "Получить агрегированные метрики выручки, отказов и возвратов из PostgreSQL (по умолчанию periodDays=30, groupBy=day).",
       parameters: {
         type: "object",
         properties: {
-          periodDays: { type: "integer", minimum: 1, maximum: 365, default: 30 },
+          periodDays: { type: "integer", minimum: 1, maximum: 365 },
           segment: { type: "string", enum: ["ENTERPRISE", "SMB", "SELF_SERVE"] },
-          groupBy: { type: "string", enum: ["day", "segment", "status"], default: "day" },
+          groupBy: { type: "string", enum: ["day", "segment", "status"] },
         },
-        additionalProperties: false,
       },
     },
   },
@@ -33,14 +33,14 @@ export const AGENT_OPENAI_TOOLS: LlmToolDefinition[] = [
     type: "function",
     function: {
       name: "detect_anomalies",
-      description: "Найти аномалии в доле отказов, возвратах или падении выручки по z-score.",
+      description:
+        "Найти аномалии в доле отказов, возвратах или падении выручки по z-score (по умолчанию lookbackDays=14, metric=failed_rate).",
       parameters: {
         type: "object",
         properties: {
-          lookbackDays: { type: "integer", minimum: 7, maximum: 90, default: 14 },
-          metric: { type: "string", enum: ["failed_rate", "refund_rate", "revenue_drop"], default: "failed_rate" },
+          lookbackDays: { type: "integer", minimum: 7, maximum: 90 },
+          metric: { type: "string", enum: ["failed_rate", "refund_rate", "revenue_drop"] },
         },
-        additionalProperties: false,
       },
     },
   },
@@ -48,15 +48,14 @@ export const AGENT_OPENAI_TOOLS: LlmToolDefinition[] = [
     type: "function",
     function: {
       name: "search_runbooks",
-      description: "Найти релевантные постмортемы и регламенты в базе знаний (pgvector + FTS).",
+      description: "Найти релевантные постмортемы и регламенты в базе знаний (pgvector + FTS, по умолчанию limit=4).",
       parameters: {
         type: "object",
         properties: {
           query: { type: "string", minLength: 2, maxLength: 200 },
-          limit: { type: "integer", minimum: 1, maximum: 10, default: 4 },
+          limit: { type: "integer", minimum: 1, maximum: 10 },
         },
         required: ["query"],
-        additionalProperties: false,
       },
     },
   },
@@ -83,10 +82,15 @@ export const AGENT_OPENAI_TOOLS: LlmToolDefinition[] = [
             },
           },
           columns: { type: "array", items: { type: "string" } },
-          rows: { type: "array", items: { type: "array" } },
+          rows: {
+            type: "array",
+            items: {
+              type: "array",
+              items: { type: "string" },
+            },
+          },
         },
         required: ["kind", "title"],
-        additionalProperties: false,
       },
     },
   },

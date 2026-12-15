@@ -91,10 +91,23 @@ export class LlmService {
     signal?: AbortSignal,
   ): Promise<LlmTurnResult> {
     if (this.config.mode === "openai_compatible" && this.openaiClient) {
-      return this.runOpenAiCompletion(this.openaiClient, messages, tools, signal);
+      try {
+        return await this.runOpenAiCompletion(this.openaiClient, messages, tools, signal);
+      } catch (error) {
+        if (signal?.aborted || this.isAbortError(error)) {
+          throw error;
+        }
+        const reason = error instanceof Error ? error.message : String(error);
+        this.logger.warn(`LLM provider (${this.config.model}) failed (${reason}); falling back to demo-simulator.`);
+        return this.runDemoPlanner(messages);
+      }
     }
 
     return Promise.resolve(this.runDemoPlanner(messages));
+  }
+
+  private isAbortError(error: unknown): boolean {
+    return error instanceof Error && (error.name === "AbortError" || error.name === "APIUserAbortError");
   }
 
   private async runOpenAiCompletion(
@@ -114,7 +127,7 @@ export class LlmService {
       if (msg.role === "assistant" && msg.toolCalls && msg.toolCalls.length > 0) {
         return {
           role: "assistant",
-          content: msg.content,
+          content: msg.content ?? "",
           tool_calls: msg.toolCalls.map((tc) => ({
             id: tc.id,
             type: "function" as const,
