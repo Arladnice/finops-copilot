@@ -133,7 +133,8 @@ export class AgentsToolsService {
     workspaceId: string,
     input: { periodDays: number; segment?: string; groupBy: "day" | "segment" | "status" },
   ): Promise<Record<string, unknown>> {
-    const sinceDate = new Date(Date.now() - input.periodDays * 86_400_000);
+    const referenceNow = await this.analyticsService.getReferenceNow(workspaceId);
+    const sinceDate = new Date(referenceNow.getTime() - input.periodDays * 86_400_000);
     const segmentFilter = input.segment ?? null;
 
     const rows = await this.prisma.$queryRaw<RevenueGroupRawRow[]>`

@@ -43,6 +43,11 @@ interface AnomalyBucketRawRow {
 }
 
 const ANALYTICS_CACHE_TTL_SEC = 60;
+const REFERENCE_NOW_CACHE_TTL_SEC = 300;
+
+interface MaxOccurredAtRawRow {
+  max_occurred_at: Date | string | null;
+}
 
 export function utcStartOfDaysAgo(days: number, now: Date = new Date()): Date {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - days, 0, 0, 0, 0));
@@ -56,13 +61,14 @@ export class AnalyticsService {
   ) {}
 
   async getKpiSummary(workspaceId: string, query: KpiQuery): Promise<KpiSummary> {
-    const cacheKey = `analytics:kpi:${workspaceId}:${query.periodDays}:${query.segment ?? "ALL"}`;
+    const referenceNow = await this.getReferenceNow(workspaceId);
+    const cacheKey = `analytics:kpi:${workspaceId}:${query.periodDays}:${query.segment ?? "ALL"}:${referenceNow.toISOString().slice(0, 10)}`;
     const cached = await this.redis.getJson<KpiSummary>(cacheKey);
     if (cached) {
       return cached;
     }
 
-    const sinceDate = this.daysAgo(query.periodDays);
+    const sinceDate = utcStartOfDaysAgo(query.periodDays, referenceNow);
     const segmentFilter = query.segment ?? null;
 
     const rows = segmentFilter
@@ -108,13 +114,14 @@ export class AnalyticsService {
   }
 
   async getTimeseries(workspaceId: string, query: KpiQuery): Promise<TimeseriesResponse> {
-    const cacheKey = `analytics:ts:${workspaceId}:${query.periodDays}:${query.segment ?? "ALL"}`;
+    const referenceNow = await this.getReferenceNow(workspaceId);
+    const cacheKey = `analytics:ts:${workspaceId}:${query.periodDays}:${query.segment ?? "ALL"}:${referenceNow.toISOString().slice(0, 10)}`;
     const cached = await this.redis.getJson<TimeseriesResponse>(cacheKey);
     if (cached) {
       return cached;
     }
 
-    const sinceDate = this.daysAgo(query.periodDays);
+    const sinceDate = utcStartOfDaysAgo(query.periodDays, referenceNow);
     const segmentFilter = query.segment ?? null;
 
     const rows = segmentFilter
@@ -164,12 +171,17 @@ export class AnalyticsService {
   }
 
   async listTransactions(workspaceId: string, query: TransactionsQuery): Promise<TransactionPagedResponse> {
-    const where = buildTransactionsWhereInput(workspaceId, {
-      status: query.status,
-      segment: query.segment,
-      periodDays: query.periodDays,
-      search: query.search,
-    });
+    const referenceNow = query.periodDays ? await this.getReferenceNow(workspaceId) : undefined;
+    const where = buildTransactionsWhereInput(
+      workspaceId,
+      {
+        status: query.status,
+        segment: query.segment,
+        periodDays: query.periodDays,
+        search: query.search,
+      },
+      referenceNow,
+    );
 
     const orderByMap: Record<TransactionsQuery["sortBy"], Prisma.TransactionOrderByWithRelationInput> = {
       occurredAt: { occurredAt: query.sortDir },
@@ -213,13 +225,14 @@ export class AnalyticsService {
   }
 
   async detectAnomalies(workspaceId: string, lookbackDays: number, metric?: AnomalyMetric): Promise<AnomaliesResponse> {
-    const cacheKey = `analytics:anomalies:${workspaceId}:${lookbackDays}:${metric ?? "ALL"}`;
+    const referenceNow = await this.getReferenceNow(workspaceId);
+    const cacheKey = `analytics:anomalies:${workspaceId}:${lookbackDays}:${metric ?? "ALL"}:${referenceNow.toISOString().slice(0, 10)}`;
     const cached = await this.redis.getJson<AnomaliesResponse>(cacheKey);
     if (cached) {
       return cached;
     }
 
-    const sinceDate = this.daysAgo(lookbackDays);
+    const sinceDate = utcStartOfDaysAgo(lookbackDays, referenceNow);
 
     const rows = await this.prisma.$queryRaw<AnomalyBucketRawRow[]>`
       SELECT
@@ -258,7 +271,36 @@ export class AnalyticsService {
     return response;
   }
 
-  private daysAgo(days: number): Date {
-    return utcStartOfDaysAgo(days);
+  /**
+   * Опорное время для окон аналитики: MAX(occurredAt) транзакций воркспейса (не позже текущего времени).
+   * Seed фиксирует даты относительно момента первого запуска, поэтому окна считаются от последней транзакции.
+   * Кэшируется в Redis; при отсутствии данных или ошибке возвращает текущее время.
+   */
+  async getReferenceNow(workspaceId: string): Promise<Date> {
+    const now = new Date();
+    const cacheKey = `analytics:ref-now:${workspaceId}`;
+
+    const cached = await this.redis.getJson<string>(cacheKey);
+    const cachedDate = cached ? new Date(cached) : null;
+    if (cachedDate && !Number.isNaN(cachedDate.getTime())) {
+      return cachedDate.getTime() > now.getTime() ? now : cachedDate;
+    }
+
+    try {
+      const rows = await this.prisma.$queryRaw<MaxOccurredAtRawRow[]>`
+        SELECT MAX(t."occurredAt") AS max_occurred_at
+        FROM "Transaction" t
+        WHERE t."workspaceId" = ${workspaceId}
+      `;
+      const raw = rows[0]?.max_occurred_at;
+      const maxDate = raw ? new Date(raw) : null;
+      if (!maxDate || Number.isNaN(maxDate.getTime())) {
+        return now;
+      }
+      await this.redis.setJson(cacheKey, maxDate.toISOString(), REFERENCE_NOW_CACHE_TTL_SEC);
+      return maxDate.getTime() > now.getTime() ? now : maxDate;
+    } catch {
+      return now;
+    }
   }
 }

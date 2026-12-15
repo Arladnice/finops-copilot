@@ -10,6 +10,7 @@ export interface TransactionFilterInput {
 export function buildTransactionsWhereInput(
   workspaceId: string,
   filters: TransactionFilterInput,
+  now: Date = new Date(),
 ): Prisma.TransactionWhereInput {
   const where: Prisma.TransactionWhereInput = { workspaceId };
 
@@ -22,7 +23,7 @@ export function buildTransactionsWhereInput(
   }
 
   if (filters.periodDays) {
-    where.occurredAt = { gte: new Date(Date.now() - filters.periodDays * 86_400_000) };
+    where.occurredAt = { gte: new Date(now.getTime() - filters.periodDays * 86_400_000) };
   }
 
   if (filters.search && filters.search.trim().length > 0) {
