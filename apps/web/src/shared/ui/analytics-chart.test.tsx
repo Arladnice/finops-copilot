@@ -9,7 +9,7 @@ describe("AnalyticsChart", () => {
     expect(screen.getByText("Нет данных для отображения графика")).toBeInTheDocument();
   });
 
-  it("renders accessible SVG for line and bar modes", () => {
+  it("renders accessible SVG with Y-axis ticks for line and bar modes", () => {
     const { rerender } = render(
       <AnalyticsChart
         title="Выручка"
@@ -21,6 +21,9 @@ describe("AnalyticsChart", () => {
       />,
     );
     expect(screen.getByRole("img", { name: "Выручка" })).toBeInTheDocument();
+    expect(screen.getByTestId("y-axis-tick-0")).toHaveTextContent("0");
+    expect(screen.getByTestId("y-axis-tick-0.5")).toBeInTheDocument();
+    expect(screen.getByTestId("y-axis-tick-1")).toBeInTheDocument();
 
     rerender(
       <AnalyticsChart
@@ -58,5 +61,30 @@ describe("AnalyticsChart", () => {
     const svg = screen.getByRole("img", { name: "График" });
     fireEvent.mouseLeave(svg);
     expect(screen.getByText("Наведите на точку для деталей")).toBeInTheDocument();
+  });
+
+  it("supports selecting points via click and keyboard focus for touch and keyboard users", () => {
+    const { container } = render(
+      <AnalyticsChart
+        chartType="bar"
+        series={[
+          { label: "01.12", value: 10 },
+          { label: "02.12", value: 35, hint: "возвратов: 3" },
+        ]}
+        valueFormatter={(v) => `${v} отк.`}
+      />,
+    );
+
+    const hitTargets = container.querySelectorAll("rect[fill='transparent']");
+    expect(hitTargets.length).toBe(2);
+
+    fireEvent.click(hitTargets[1]!);
+    expect(screen.getByText("02.12: 35 отк. · возвратов: 3")).toBeInTheDocument();
+
+    fireEvent.click(hitTargets[1]!);
+    expect(screen.getByText("Наведите на точку для деталей")).toBeInTheDocument();
+
+    fireEvent.focus(hitTargets[0]!);
+    expect(screen.getByText("01.12: 10 отк.")).toBeInTheDocument();
   });
 });

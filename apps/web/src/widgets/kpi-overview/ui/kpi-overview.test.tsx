@@ -10,6 +10,11 @@ describe("KpiOverview", () => {
     expect(screen.getByText("4 tools")).toBeInTheDocument();
   });
 
+  it("renders skeleton cards while loading without KPI summary", () => {
+    render(<KpiOverview kpi={null} isLoading />);
+    expect(screen.getAllByTestId("kpi-skeleton-card")).toHaveLength(4);
+  });
+
   it("renders live formatted financial metrics when KPI summary is passed", () => {
     render(
       <KpiOverview

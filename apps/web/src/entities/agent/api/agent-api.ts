@@ -45,6 +45,12 @@ export async function cancelAgentRun(runId: string): Promise<AgentRunDto> {
   });
 }
 
+export async function deleteAgentRun(workspaceId: string, runId: string): Promise<void> {
+  await apiFetch(`/workspaces/${workspaceId}/runs/${runId}`, {
+    method: "DELETE",
+  });
+}
+
 export async function subscribeAgentStream(
   runId: string,
   signal: AbortSignal,

@@ -67,9 +67,15 @@ export function TransactionsVirtualTable({
   onChangePage,
   onChangePageSize,
 }: TransactionsVirtualTableProps) {
-  const [localSearch, setLocalSearch] = useState<string | null>(null);
+  const [prevSearchQuery, setPrevSearchQuery] = useState(searchQuery);
+  const [draftSearch, setDraftSearch] = useState(searchQuery);
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+
+  if (prevSearchQuery !== searchQuery) {
+    setPrevSearchQuery(searchQuery);
+    setDraftSearch(searchQuery);
+  }
 
   useEffect(() => {
     return () => {
@@ -79,14 +85,19 @@ export function TransactionsVirtualTable({
     };
   }, []);
 
+  useEffect(() => {
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+  }, [page, pageSize, statusFilter, searchQuery, sortBy, sortDir]);
+
   const handleSearchInput = (nextValue: string) => {
-    setLocalSearch(nextValue);
+    setDraftSearch(nextValue);
     if (searchTimerRef.current) {
       clearTimeout(searchTimerRef.current);
     }
     searchTimerRef.current = setTimeout(() => {
       onChangeSearch(nextValue.trim());
-      setLocalSearch(null);
     }, 300);
   };
 
@@ -98,7 +109,14 @@ export function TransactionsVirtualTable({
       }),
       columnHelper.accessor("customerName", {
         header: "Клиент",
-        cell: (info) => <span className="truncate font-medium text-slate-200">{info.getValue()}</span>,
+        cell: (info) => {
+          const name = info.getValue();
+          return (
+            <span title={name} className="block truncate font-medium text-slate-200">
+              {name}
+            </span>
+          );
+        },
       }),
       columnHelper.accessor("segment", {
         header: "Сегмент",
@@ -181,29 +199,34 @@ export function TransactionsVirtualTable({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
           {headerAction ?? null}
-          <div className="relative">
+          <div className="relative w-full sm:w-auto">
             <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-slate-500" />
             <input
               type="search"
-              value={localSearch ?? searchQuery}
+              value={draftSearch}
               onChange={(e) => handleSearchInput(e.target.value)}
               placeholder="Клиент или код ошибки..."
               aria-label="Поиск транзакций"
-              className="w-56 rounded-lg border border-slate-700 bg-slate-950 py-1.5 pr-3 pl-8 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 py-1.5 pr-3 pl-8 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 sm:w-56"
             />
           </div>
 
-          <div className="flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-950/80 p-1">
+          <div
+            role="group"
+            aria-label="Фильтр по статусу транзакций"
+            className="flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-950/80 p-1"
+          >
             {STATUS_FILTERS.map((opt) => {
               const isSelected = opt.value === statusFilter;
               return (
                 <button
                   key={opt.label}
                   type="button"
+                  aria-pressed={isSelected}
                   onClick={() => onChangeStatus(opt.value)}
-                  className={`rounded px-2 py-1 text-[11px] font-medium transition ${
+                  className={`rounded px-2 py-1 text-[11px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
                     isSelected ? "bg-sky-500 text-slate-950" : "text-slate-400 hover:text-slate-200"
                   }`}
                 >
@@ -225,13 +248,25 @@ export function TransactionsVirtualTable({
               {table.getHeaderGroups()[0]?.headers.map((header) => {
                 const colId = header.column.id;
                 const isSortable = colId === "occurredAt" || colId === "amountCents" || colId === "status";
+                const ariaSort = isSortable
+                  ? sortBy === colId
+                    ? sortDir === "asc"
+                      ? "ascending"
+                      : "descending"
+                    : "none"
+                  : undefined;
+
                 return (
-                  <th key={header.id} className="flex items-center gap-1 whitespace-nowrap font-semibold">
+                  <th
+                    key={header.id}
+                    aria-sort={ariaSort}
+                    className="flex items-center gap-1 whitespace-nowrap font-semibold"
+                  >
                     {isSortable ? (
                       <button
                         type="button"
                         onClick={() => onChangeSort(colId)}
-                        className="inline-flex items-center gap-1 text-left transition hover:text-slate-100"
+                        className="inline-flex items-center gap-1 rounded text-left transition hover:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
                       >
                         {flexRender(header.column.columnDef.header, header.getContext())}
                         {renderSortIcon(colId)}
@@ -288,7 +323,7 @@ export function TransactionsVirtualTable({
             aria-label="Размер страницы"
             value={pageSize}
             onChange={(e) => onChangePageSize(Number(e.target.value) as 25 | 50 | 100)}
-            className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-200"
+            className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
           >
             <option value={25}>25</option>
             <option value={50}>50</option>
@@ -306,7 +341,7 @@ export function TransactionsVirtualTable({
             disabled={page <= 1 || isLoading}
             onClick={() => onChangePage(page - 1)}
             aria-label="Предыдущая страница"
-            className="rounded border border-slate-700 p-1.5 text-slate-300 hover:bg-slate-800 disabled:opacity-40"
+            className="rounded border border-slate-700 p-1.5 text-slate-300 hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 disabled:opacity-40"
           >
             <ChevronLeft className="h-3.5 w-3.5" />
           </button>
@@ -315,7 +350,7 @@ export function TransactionsVirtualTable({
             disabled={page >= totalPages || isLoading}
             onClick={() => onChangePage(page + 1)}
             aria-label="Следующая страница"
-            className="rounded border border-slate-700 p-1.5 text-slate-300 hover:bg-slate-800 disabled:opacity-40"
+            className="rounded border border-slate-700 p-1.5 text-slate-300 hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 disabled:opacity-40"
           >
             <ChevronRight className="h-3.5 w-3.5" />
           </button>

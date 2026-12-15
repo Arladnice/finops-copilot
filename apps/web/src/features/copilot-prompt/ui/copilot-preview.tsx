@@ -17,7 +17,9 @@ export function CopilotPreview() {
         <div>
           <h2 className="text-lg font-semibold text-slate-100">AI Copilot (SSE-пайплайн)</h2>
           <p className="mt-1 text-sm text-slate-400">
-            Готовый каркас под потоковый вывод шагов, tool-calling к PostgreSQL/pgvector и отмену через AbortController.
+            Потоковый AI-ассистент с Zod tool-calling к PostgreSQL, гибридным поиском по регламентам (pgvector + FTS),
+            построением графиков и мгновенной отменой через AbortController. Войдите выше, чтобы запустить
+            расследование.
           </p>
         </div>
         <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300">

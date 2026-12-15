@@ -1,7 +1,8 @@
 "use client";
 
+import { AlertTriangle, RotateCw } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   fetchAnomalies,
@@ -35,6 +36,7 @@ import type {
   TransactionSortBy,
   TransactionStatus,
 } from "@finops/shared";
+import { ApiError } from "@shared/api/http-client";
 import { AuditLogPanel } from "@widgets/audit-log-panel/ui/audit-log-panel";
 import { KpiOverview } from "@widgets/kpi-overview";
 import { RevenueDashboard } from "@widgets/revenue-dashboard/ui/revenue-dashboard";
@@ -47,23 +49,39 @@ interface AnalyticsDataState {
   auditLogs: AuditLogDto[];
   llmMode?: "demo" | "openai_compatible";
   llmModel?: string;
+  errorMessage: string | null;
 }
 
 interface TransactionsDataState {
   loadedKey: string | null;
   pageData: TransactionPagedModel;
+  errorMessage: string | null;
+}
+
+function mapAnomalyMetricToStatus(metric: AnomalyItem["metric"]): TransactionStatus | undefined {
+  if (metric === "failed_rate") {
+    return "FAILED";
+  }
+  if (metric === "refund_rate") {
+    return "REFUNDED";
+  }
+  return undefined;
 }
 
 export function WorkspaceClient() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const { activeMembership, isAuthenticated, canRunCopilot, canViewAudit } = useSession();
+  const { user, activeMembership, isAuthenticated, canRunCopilot, canViewAudit } = useSession();
 
   const filters = useMemo(() => parseWorkspaceFilters(new URLSearchParams(searchParams.toString())), [searchParams]);
 
   const workspaceId = activeMembership?.workspaceId;
-  const copilot = useCopilotStream(workspaceId, activeMembership?.dailyAiQuota ?? 50);
+  const copilotSectionRef = useRef<HTMLDivElement | null>(null);
+  const tableSectionRef = useRef<HTMLDivElement | null>(null);
+
+  const [analyticsRetryNonce, setAnalyticsRetryNonce] = useState(0);
+  const [txRetryNonce, setTxRetryNonce] = useState(0);
 
   const [analyticsState, setAnalyticsState] = useState<AnalyticsDataState>({
     loadedKey: null,
@@ -71,6 +89,7 @@ export function WorkspaceClient() {
     timeseries: [],
     anomalies: [],
     auditLogs: [],
+    errorMessage: null,
   });
 
   const [txState, setTxState] = useState<TransactionsDataState>({
@@ -82,14 +101,33 @@ export function WorkspaceClient() {
       pageSize: 50,
       totalPages: 0,
     },
+    errorMessage: null,
   });
 
+  const refreshAuditLogs = useCallback(() => {
+    if (!workspaceId || !canViewAudit) {
+      return;
+    }
+    void fetchAuditLogs(workspaceId, 1, 9)
+      .then((auditRes) => {
+        setAnalyticsState((prev) => ({
+          ...prev,
+          auditLogs: auditRes.items,
+        }));
+      })
+      .catch(() => {
+        // Non-blocking audit log refresh
+      });
+  }, [canViewAudit, workspaceId]);
+
+  const copilot = useCopilotStream(workspaceId, activeMembership?.dailyAiQuota ?? 50, user?.id, refreshAuditLogs);
+
   const analyticsKey = workspaceId
-    ? `${workspaceId}:${filters.periodDays}:${filters.segment ?? "ALL"}:${canViewAudit ? "audit" : "no-audit"}`
+    ? `${workspaceId}:${filters.periodDays}:${filters.segment ?? "ALL"}:${canViewAudit ? "audit" : "no-audit"}:${analyticsRetryNonce}`
     : null;
 
   const txKey = workspaceId
-    ? `${workspaceId}:${filters.page}:${filters.pageSize}:${filters.sortBy}:${filters.sortDir}:${filters.status ?? "ALL"}:${filters.segment ?? "ALL"}:${filters.periodDays}:${filters.search}`
+    ? `${workspaceId}:${filters.page}:${filters.pageSize}:${filters.sortBy}:${filters.sortDir}:${filters.status ?? "ALL"}:${filters.segment ?? "ALL"}:${filters.periodDays}:${filters.search}:${txRetryNonce}`
     : null;
 
   const isLoadingAnalytics = Boolean(isAuthenticated && analyticsKey && analyticsState.loadedKey !== analyticsKey);
@@ -137,12 +175,21 @@ export function WorkspaceClient() {
           auditLogs: auditRes ? auditRes.items : [],
           llmMode: healthRes?.llmMode,
           llmModel: healthRes?.llmModel,
+          errorMessage: null,
         });
-      } catch {
+      } catch (error) {
         if (isCancelled) {
           return;
         }
-        setAnalyticsState((prev) => ({ ...prev, loadedKey: analyticsKey }));
+        const message =
+          error instanceof ApiError
+            ? error.message
+            : "Не удалось загрузить аналитику и аномалии. Проверьте соединение.";
+        setAnalyticsState((prev) => ({
+          ...prev,
+          loadedKey: analyticsKey,
+          errorMessage: message,
+        }));
       }
     };
 
@@ -184,12 +231,19 @@ export function WorkspaceClient() {
         setTxState({
           loadedKey: txKey,
           pageData,
+          errorMessage: null,
         });
-      } catch {
+      } catch (error) {
         if (isCancelled) {
           return;
         }
-        setTxState((prev) => ({ ...prev, loadedKey: txKey }));
+        const message =
+          error instanceof ApiError ? error.message : "Не удалось загрузить список транзакций. Попробуйте снова.";
+        setTxState((prev) => ({
+          ...prev,
+          loadedKey: txKey,
+          errorMessage: message,
+        }));
       }
     };
 
@@ -220,6 +274,38 @@ export function WorkspaceClient() {
     [filters.sortBy, filters.sortDir, updateUrlFilters],
   );
 
+  const handleInvestigateAnomaly = useCallback(
+    (prompt: string) => {
+      copilotSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      void copilot.startRun(prompt);
+    },
+    [copilot],
+  );
+
+  const handleInspectAnomalyTransactions = useCallback(
+    (anomaly: AnomalyItem) => {
+      updateUrlFilters(
+        {
+          status: mapAnomalyMetricToStatus(anomaly.metric),
+          segment: anomaly.segment ?? undefined,
+          search: anomaly.failureCode ?? "",
+        },
+        true,
+      );
+      tableSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    },
+    [updateUrlFilters],
+  );
+
+  const handleRetryData = () => {
+    if (analyticsState.errorMessage) {
+      setAnalyticsRetryNonce((prev) => prev + 1);
+    }
+    if (txState.errorMessage) {
+      setTxRetryNonce((prev) => prev + 1);
+    }
+  };
+
   if (!isAuthenticated) {
     return (
       <div className="space-y-6">
@@ -229,6 +315,8 @@ export function WorkspaceClient() {
       </div>
     );
   }
+
+  const combinedError = analyticsState.errorMessage ?? txState.errorMessage;
 
   return (
     <div className="space-y-6">
@@ -249,6 +337,26 @@ export function WorkspaceClient() {
         onChangeSegment={(segment: CustomerSegment | undefined) => updateUrlFilters({ segment }, true)}
       />
 
+      {combinedError ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200"
+        >
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+            <span>{combinedError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={handleRetryData}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/40 bg-rose-500/20 px-3 py-1.5 text-xs font-medium text-rose-100 transition hover:bg-rose-500/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
+          >
+            <RotateCw className="h-3.5 w-3.5" />
+            Повторить
+          </button>
+        </div>
+      ) : null}
+
       <KpiOverview kpi={analyticsState.kpi} isLoading={isLoadingAnalytics} />
 
       <RevenueDashboard
@@ -256,13 +364,12 @@ export function WorkspaceClient() {
         anomalies={analyticsState.anomalies}
         canRunCopilot={canRunCopilot}
         isLoading={isLoadingAnalytics}
-        onInvestigateAnomaly={(prompt) => {
-          void copilot.startRun(prompt);
-        }}
+        onInvestigateAnomaly={handleInvestigateAnomaly}
+        onInspectAnomalyTransactions={handleInspectAnomalyTransactions}
       />
 
       <div className="grid gap-6 xl:grid-cols-12">
-        <div className="xl:col-span-7">
+        <div ref={tableSectionRef} className="xl:col-span-7">
           <TransactionsVirtualTable
             items={txState.pageData.items}
             total={txState.pageData.total}
@@ -279,6 +386,7 @@ export function WorkspaceClient() {
                 <ExportCsvButton
                   workspaceId={workspaceId}
                   canExport={canRunCopilot}
+                  onExportCompleted={refreshAuditLogs}
                   filters={{
                     periodDays: filters.periodDays,
                     segment: filters.segment,
@@ -296,10 +404,11 @@ export function WorkspaceClient() {
           />
         </div>
 
-        <div className="xl:col-span-5">
+        <div ref={copilotSectionRef} className="xl:col-span-5">
           <CopilotWorkspace
             prompt={copilot.prompt}
             status={copilot.status}
+            activeRunId={copilot.activeRunId}
             steps={copilot.steps}
             widgets={copilot.widgets}
             streamedText={copilot.streamedText}
@@ -309,10 +418,19 @@ export function WorkspaceClient() {
             llmMode={analyticsState.llmMode}
             llmModel={analyticsState.llmModel}
             recentRuns={copilot.recentRuns}
+            totalRuns={copilot.totalRuns}
+            hasMoreRuns={copilot.hasMoreRuns}
+            isLoadingHistory={copilot.isLoadingHistory}
+            isLoadingMoreRuns={copilot.isLoadingMoreRuns}
+            isFallbackUsed={copilot.isFallbackUsed}
+            lastRunDurationMs={copilot.lastRunDurationMs}
+            lastRunTokens={copilot.lastRunTokens}
             onChangePrompt={copilot.setPrompt}
             onStartRun={copilot.startRun}
             onStopRun={copilot.stopRun}
             onSelectRun={copilot.loadHistoricalRun}
+            onLoadMoreRuns={copilot.loadMoreRuns}
+            onDeleteRun={copilot.deleteRun}
           />
         </div>
       </div>

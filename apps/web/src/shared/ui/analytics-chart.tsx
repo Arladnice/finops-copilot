@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { type KeyboardEvent, useId, useState } from "react";
 
 export interface ChartSeriesPoint {
   label: string;
@@ -44,11 +44,22 @@ interface ChartCoordinate {
   point: ChartSeriesPoint;
 }
 
+function formatYAxisTick(value: number): string {
+  if (value >= 1_000_000) {
+    return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  }
+  if (value >= 1000) {
+    return `${(value / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+  }
+  return String(Math.round(value));
+}
+
 function buildChartGeometry(series: ChartSeriesPoint[], width: number, height: number) {
-  const padX = 28;
+  const padLeft = 52;
+  const padRight = 18;
   const padTop = 18;
   const padBottom = 28;
-  const innerWidth = width - padX * 2;
+  const innerWidth = width - padLeft - padRight;
   const innerHeight = height - padTop - padBottom;
 
   let maxVal = 0;
@@ -58,7 +69,7 @@ function buildChartGeometry(series: ChartSeriesPoint[], width: number, height: n
   const safeMax = maxVal > 0 ? maxVal * 1.12 : 1;
 
   const coordinates: ChartCoordinate[] = series.map((pt, index) => ({
-    x: series.length === 1 ? padX + innerWidth / 2 : padX + (index / Math.max(series.length - 1, 1)) * innerWidth,
+    x: series.length === 1 ? padLeft + innerWidth / 2 : padLeft + (index / Math.max(series.length - 1, 1)) * innerWidth,
     y: padTop + innerHeight - (pt.value / safeMax) * innerHeight,
     point: pt,
   }));
@@ -73,7 +84,7 @@ function buildChartGeometry(series: ChartSeriesPoint[], width: number, height: n
       ? `${linePath} L ${lastCoord.x.toFixed(1)} ${(padTop + innerHeight).toFixed(1)} L ${firstCoord.x.toFixed(1)} ${(padTop + innerHeight).toFixed(1)} Z`
       : "";
 
-  return { padX, padTop, innerWidth, innerHeight, safeMax, coordinates, linePath, areaPath };
+  return { padLeft, padRight, padTop, innerWidth, innerHeight, safeMax, coordinates, linePath, areaPath };
 }
 
 function ChartHeader({
@@ -114,6 +125,7 @@ export function AnalyticsChart({
 }: AnalyticsChartProps) {
   const gradientId = useId();
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
 
   if (series.length === 0) {
     return (
@@ -126,9 +138,27 @@ export function AnalyticsChart({
   const width = 640;
   const geometry = buildChartGeometry(series, width, height);
   const palette = ACCENT_PALETTE[accentColor];
-  const activeCoord = hoveredIndex !== null ? (geometry.coordinates[hoveredIndex] ?? null) : null;
+  const activeIndex = hoveredIndex ?? selectedIndex;
+  const activeCoord = activeIndex !== null ? (geometry.coordinates[activeIndex] ?? null) : null;
   const barWidth = Math.max(8, Math.min(36, (geometry.innerWidth / series.length) * 0.62));
   const labelStride = series.length > 10 ? Math.ceil(series.length / 6) : 1;
+
+  const yAxisTicks = [
+    { ratio: 0, label: formatYAxisTick(0) },
+    { ratio: 0.5, label: formatYAxisTick(geometry.safeMax * 0.5) },
+    { ratio: 1, label: formatYAxisTick(geometry.safeMax) },
+  ];
+
+  const handleToggleSelect = (idx: number) => {
+    setSelectedIndex((prev) => (prev === idx ? null : idx));
+  };
+
+  const handlePointKeyDown = (event: KeyboardEvent<SVGRectElement>, idx: number) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      handleToggleSelect(idx);
+    }
+  };
 
   return (
     <div className="space-y-2">
@@ -149,18 +179,35 @@ export function AnalyticsChart({
             </linearGradient>
           </defs>
 
-          {[0.25, 0.5, 0.75, 1].map((ratio) => {
+          {[0, 0.25, 0.5, 0.75, 1].map((ratio) => {
             const yPos = geometry.padTop + geometry.innerHeight * (1 - ratio);
             return (
               <line
                 key={ratio}
-                x1={geometry.padX}
+                x1={geometry.padLeft}
                 y1={yPos}
-                x2={width - geometry.padX}
+                x2={width - geometry.padRight}
                 y2={yPos}
                 stroke="rgba(148, 163, 184, 0.12)"
                 strokeDasharray="3 3"
               />
+            );
+          })}
+
+          {yAxisTicks.map((tick) => {
+            const yPos = geometry.padTop + geometry.innerHeight * (1 - tick.ratio);
+            return (
+              <text
+                key={`y-tick-${tick.ratio}`}
+                data-testid={`y-axis-tick-${tick.ratio}`}
+                x={geometry.padLeft - 8}
+                y={yPos + 3}
+                textAnchor="end"
+                fill="#64748b"
+                fontSize="10"
+              >
+                {tick.label}
+              </text>
             );
           })}
 
@@ -169,16 +216,16 @@ export function AnalyticsChart({
               <path d={geometry.areaPath} fill={`url(#${gradientId})`} />
               <path d={geometry.linePath} fill="none" stroke={palette.stroke} strokeWidth="2.5" strokeLinecap="round" />
               {geometry.coordinates.map((c, idx) => {
-                const isHovered = hoveredIndex === idx;
+                const isActive = activeIndex === idx;
                 return (
                   <g key={`${c.point.label}-${c.x.toFixed(1)}`}>
                     <circle
                       cx={c.x}
                       cy={c.y}
-                      r={isHovered ? 5 : 3}
-                      fill={isHovered ? "#f8fafc" : palette.stroke}
+                      r={isActive ? 5 : 3}
+                      fill={isActive ? "#f8fafc" : palette.stroke}
                       stroke={palette.stroke}
-                      strokeWidth={isHovered ? 2 : 0}
+                      strokeWidth={isActive ? 2 : 0}
                     />
                     <rect
                       x={c.x - Math.max(10, geometry.innerWidth / Math.max(series.length - 1, 1) / 2)}
@@ -186,7 +233,15 @@ export function AnalyticsChart({
                       width={Math.max(20, geometry.innerWidth / Math.max(series.length - 1, 1))}
                       height={geometry.innerHeight}
                       fill="transparent"
+                      tabIndex={0}
+                      role="button"
+                      aria-label={`${c.point.label}: ${valueFormatter(c.point.value)}`}
+                      className="cursor-pointer outline-none"
                       onMouseEnter={() => setHoveredIndex(idx)}
+                      onClick={() => handleToggleSelect(idx)}
+                      onFocus={() => setSelectedIndex(idx)}
+                      onBlur={() => setSelectedIndex((prev) => (prev === idx ? null : prev))}
+                      onKeyDown={(e) => handlePointKeyDown(e, idx)}
                     />
                   </g>
                 );
@@ -195,10 +250,11 @@ export function AnalyticsChart({
           ) : (
             geometry.coordinates.map((c, idx) => {
               const slotWidth = geometry.innerWidth / series.length;
-              const slotX = geometry.padX + idx * slotWidth;
+              const slotX = geometry.padLeft + idx * slotWidth;
               const barX = slotX + (slotWidth - barWidth) / 2;
               const barHeight = Math.max(2, (c.point.value / geometry.safeMax) * geometry.innerHeight);
               const barY = geometry.padTop + geometry.innerHeight - barHeight;
+              const isActive = activeIndex === idx;
               return (
                 <g key={`${c.point.label}-${c.x.toFixed(1)}`} onMouseEnter={() => setHoveredIndex(idx)}>
                   <rect
@@ -207,6 +263,14 @@ export function AnalyticsChart({
                     width={slotWidth}
                     height={geometry.innerHeight}
                     fill="transparent"
+                    tabIndex={0}
+                    role="button"
+                    aria-label={`${c.point.label}: ${valueFormatter(c.point.value)}`}
+                    className="cursor-pointer outline-none"
+                    onClick={() => handleToggleSelect(idx)}
+                    onFocus={() => setSelectedIndex(idx)}
+                    onBlur={() => setSelectedIndex((prev) => (prev === idx ? null : prev))}
+                    onKeyDown={(e) => handlePointKeyDown(e, idx)}
                   />
                   <rect
                     x={barX}
@@ -215,7 +279,8 @@ export function AnalyticsChart({
                     height={barHeight}
                     rx={4}
                     fill={palette.bar}
-                    opacity={hoveredIndex === idx ? 1 : 0.8}
+                    opacity={isActive ? 1 : 0.8}
+                    pointerEvents="none"
                   />
                 </g>
               );
@@ -228,7 +293,9 @@ export function AnalyticsChart({
             }
             const slotCenter =
               chartType === "bar"
-                ? geometry.padX + idx * (geometry.innerWidth / series.length) + geometry.innerWidth / series.length / 2
+                ? geometry.padLeft +
+                  idx * (geometry.innerWidth / series.length) +
+                  geometry.innerWidth / series.length / 2
                 : c.x;
             return (
               <text

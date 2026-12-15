@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, AlertOctagon, Sparkles } from "lucide-react";
+import { Activity, AlertOctagon, ListFilter, Sparkles } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import type { AnomalyItem, TimeseriesPoint } from "@finops/shared";
@@ -14,6 +14,7 @@ interface RevenueDashboardProps {
   canRunCopilot: boolean;
   isLoading: boolean;
   onInvestigateAnomaly: (prompt: string) => void;
+  onInspectAnomalyTransactions?: (anomaly: AnomalyItem) => void;
 }
 
 const SEVERITY_TONES = {
@@ -28,6 +29,7 @@ export function RevenueDashboard({
   canRunCopilot,
   isLoading,
   onInvestigateAnomaly,
+  onInspectAnomalyTransactions,
 }: RevenueDashboardProps) {
   const [chartMode, setChartMode] = useState<"revenue" | "failures">("revenue");
 
@@ -56,11 +58,16 @@ export function RevenueDashboard({
             <h2 className="text-base font-semibold text-slate-100">Динамика операций по дням</h2>
           </div>
 
-          <div className="flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-950/80 p-1">
+          <div
+            role="group"
+            aria-label="Переключатель метрики графика"
+            className="flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-950/80 p-1"
+          >
             <button
               type="button"
+              aria-pressed={chartMode === "revenue"}
               onClick={() => setChartMode("revenue")}
-              className={`rounded px-2.5 py-1 text-xs font-medium transition ${
+              className={`rounded px-2.5 py-1 text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
                 chartMode === "revenue" ? "bg-sky-500 text-slate-950" : "text-slate-400 hover:text-slate-200"
               }`}
             >
@@ -68,8 +75,9 @@ export function RevenueDashboard({
             </button>
             <button
               type="button"
+              aria-pressed={chartMode === "failures"}
               onClick={() => setChartMode("failures")}
-              className={`rounded px-2.5 py-1 text-xs font-medium transition ${
+              className={`rounded px-2.5 py-1 text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
                 chartMode === "failures" ? "bg-rose-500 text-white" : "text-slate-400 hover:text-slate-200"
               }`}
             >
@@ -124,7 +132,17 @@ export function RevenueDashboard({
 
                 <p className="mt-1.5 text-xs text-slate-200">{item.description}</p>
 
-                <div className="mt-2 flex justify-end">
+                <div className="mt-2 flex flex-wrap justify-end gap-1.5">
+                  {onInspectAnomalyTransactions ? (
+                    <button
+                      type="button"
+                      onClick={() => onInspectAnomalyTransactions(item)}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-slate-200 transition hover:border-slate-600 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+                    >
+                      <ListFilter className="h-3 w-3" />
+                      Показать транзакции
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     disabled={!canRunCopilot}
@@ -133,7 +151,7 @@ export function RevenueDashboard({
                         `Расследуй аномалию ${item.metric} за ${item.date} в сегменте ${item.segment ?? "ALL"}${item.failureCode ? ` (код ${item.failureCode})` : ""} и найди регламент.`,
                       )
                     }
-                    className="inline-flex items-center gap-1 rounded-md border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-[11px] font-medium text-sky-300 transition hover:bg-sky-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="inline-flex items-center gap-1 rounded-md border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-[11px] font-medium text-sky-300 transition hover:bg-sky-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <Sparkles className="h-3 w-3" />
                     Расследовать с AI

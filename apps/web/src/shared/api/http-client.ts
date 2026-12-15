@@ -116,7 +116,16 @@ export async function apiFetch<TOutput>(path: string, options: ApiFetchOptions<T
     throw await parseErrorResponse(response);
   }
 
-  const data: unknown = await response.json();
+  if (response.status === 204) {
+    return undefined as TOutput;
+  }
+
+  const rawText = await response.text();
+  if (!rawText) {
+    return undefined as TOutput;
+  }
+
+  const data: unknown = JSON.parse(rawText);
   if (options.schema) {
     return options.schema.parse(data);
   }

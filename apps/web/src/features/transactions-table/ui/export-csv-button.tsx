@@ -11,13 +11,16 @@ import {
 import { type CreateExportRequest } from "@finops/shared";
 import { ApiError } from "@shared/api/http-client";
 
+const MAX_POLL_ATTEMPTS = 60;
+
 interface ExportCsvButtonProps {
   workspaceId: string;
   filters: CreateExportRequest;
   canExport: boolean;
+  onExportCompleted?: () => void;
 }
 
-export function ExportCsvButton({ workspaceId, filters, canExport }: ExportCsvButtonProps) {
+export function ExportCsvButton({ workspaceId, filters, canExport, onExportCompleted }: ExportCsvButtonProps) {
   const [isExporting, setIsExporting] = useState(false);
   const [statusLabel, setStatusLabel] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -44,7 +47,7 @@ export function ExportCsvButton({ workspaceId, filters, canExport }: ExportCsvBu
       const initialJob = await enqueueTransactionsExport(workspaceId, filters);
       let current = initialJob;
 
-      for (let attempt = 0; attempt < 60; attempt += 1) {
+      for (let attempt = 0; attempt < MAX_POLL_ATTEMPTS; attempt += 1) {
         if (controller.signal.aborted) {
           return;
         }
@@ -64,8 +67,11 @@ export function ExportCsvButton({ workspaceId, filters, canExport }: ExportCsvBu
       if (current.status === "completed" && current.filename) {
         setStatusLabel(`Готово (${current.rowCount ?? 0} строк)`);
         await downloadExportCsv(workspaceId, current.jobId, current.filename);
-      } else {
+        onExportCompleted?.();
+      } else if (current.status === "failed") {
         setStatusLabel(current.error ?? "Ошибка экспорта");
+      } else {
+        setStatusLabel("Таймаут ожидания экспорта. Попробуйте сузить фильтры.");
       }
     } catch (error) {
       if (!controller.signal.aborted) {
@@ -85,7 +91,7 @@ export function ExportCsvButton({ workspaceId, filters, canExport }: ExportCsvBu
         disabled={!canExport || isExporting}
         title={canExport ? "Асинхронный CSV-экспорт через BullMQ" : "Доступно только для OWNER / ANALYST"}
         onClick={() => void handleExport()}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-sky-500/50 hover:text-sky-200 disabled:cursor-not-allowed disabled:opacity-45"
+        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-sky-500/50 hover:text-sky-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-45"
       >
         {isExporting ? (
           <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />
@@ -94,7 +100,9 @@ export function ExportCsvButton({ workspaceId, filters, canExport }: ExportCsvBu
         )}
         Экспорт CSV
       </button>
-      {statusLabel ? <span className="font-mono text-[11px] text-slate-400">{statusLabel}</span> : null}
+      <span aria-live="polite" className="font-mono text-[11px] text-slate-400">
+        {statusLabel ?? ""}
+      </span>
     </div>
   );
 }

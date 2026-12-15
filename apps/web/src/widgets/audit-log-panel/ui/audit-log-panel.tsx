@@ -25,6 +25,10 @@ export function AuditLogPanel({ logs, canViewAudit }: AuditLogPanelProps) {
           <Lock className="h-4 w-4 shrink-0 text-slate-500" />
           Журнал аудита доступен только для ролей OWNER и ANALYST.
         </div>
+      ) : logs.length === 0 ? (
+        <div className="mt-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-center text-xs text-slate-500">
+          События аудита пока не зафиксированы. Запустите AI Copilot или CSV-экспорт, чтобы увидеть запись в журнале.
+        </div>
       ) : (
         <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
           {logs.map((entry) => (
