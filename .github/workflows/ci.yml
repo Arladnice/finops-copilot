@@ -39,3 +39,124 @@ jobs:
 
       - name: Build
         run: pnpm build
+
+  e2e:
+    needs: quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: finops
+          POSTGRES_PASSWORD: finops_dev
+          POSTGRES_DB: finops_copilot
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U finops -d finops_copilot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    env:
+      DATABASE_URL: postgresql://finops:finops_dev@localhost:5432/finops_copilot?schema=public
+      REDIS_URL: redis://localhost:6379
+      CORS_ORIGIN: http://localhost:3000
+      JWT_ACCESS_SECRET: ci-e2e-access-secret-value-12345
+      JWT_REFRESH_SECRET: ci-e2e-refresh-secret-value-12345
+      DEMO_SEED_PASSWORD: FinopsDemo123!
+      NEXT_PUBLIC_API_URL: http://localhost:4000/api
+      LLM_MODE: demo
+      API_PORT: "4000"
+      PLAYWRIGHT_SKIP_WEBSERVER: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma client
+        run: pnpm --filter @finops/api prisma:generate
+
+      - name: Deploy Prisma migrations
+        run: pnpm --filter @finops/api prisma:deploy
+
+      - name: Seed database (52k transactions)
+        run: pnpm --filter @finops/api prisma:seed
+
+      - name: Build workspace
+        run: pnpm build
+
+      - name: Install Playwright Chromium
+        run: pnpm --filter @finops/web exec playwright install --with-deps chromium
+
+      - name: Start API & Web and run Playwright E2E
+        run: |
+          set -euo pipefail
+
+          LLM_MODE=demo API_PORT=4000 pnpm --filter @finops/api start > /tmp/api.log 2>&1 &
+          API_PID=$!
+
+          PORT=3000 NEXT_PUBLIC_API_URL=http://localhost:4000/api pnpm --filter @finops/web start > /tmp/web.log 2>&1 &
+          WEB_PID=$!
+
+          cleanup() {
+            kill "$API_PID" "$WEB_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          echo "Waiting for API healthcheck..."
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:4000/api/health > /dev/null; then
+              echo "API is healthy"
+              break
+            fi
+            if [ "$i" -eq 60 ]; then
+              echo "API failed to become healthy"
+              cat /tmp/api.log
+              exit 1
+            fi
+            sleep 1
+          done
+
+          echo "Waiting for Web server..."
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:3000 > /dev/null; then
+              echo "Web is ready"
+              break
+            fi
+            if [ "$i" -eq 60 ]; then
+              echo "Web failed to start"
+              cat /tmp/web.log
+              exit 1
+            fi
+            sleep 1
+          done
+
+          pnpm --filter @finops/web test:e2e:smoke
+          pnpm --filter @finops/web test:e2e:critical
+
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: apps/web/playwright-report/
+          if-no-files-found: ignore
+          retention-days: 7

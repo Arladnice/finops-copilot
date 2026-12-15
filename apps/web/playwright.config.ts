@@ -1,5 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
+const shouldSkipWebServer = process.env.PLAYWRIGHT_SKIP_WEBSERVER === "1";
+
 export default defineConfig({
   testDir: "./tests/e2e",
   outputDir: "./test-results",
@@ -54,12 +56,16 @@ export default defineConfig({
     },
   ],
 
-  webServer: {
-    command: process.env.CI ? "pnpm build && pnpm start" : "pnpm dev",
-    url: "http://localhost:3000",
-    reuseExistingServer: !process.env.CI,
-    timeout: 180 * 1000,
-    stdout: "pipe",
-    stderr: "pipe",
-  },
+  ...(shouldSkipWebServer
+    ? {}
+    : {
+        webServer: {
+          command: process.env.CI ? "pnpm build && pnpm start" : "pnpm dev",
+          url: "http://localhost:3000",
+          reuseExistingServer: true,
+          timeout: 180 * 1000,
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      }),
 });
