@@ -145,4 +145,77 @@ describe("LlmService", () => {
       expect(tool.function.parameters).not.toHaveProperty("additionalProperties");
     }
   });
+
+  it("preserves and round-trips Gemini extra_content thought_signature across tool turns", async () => {
+    process.env.LLM_MODE = "openai_compatible";
+    process.env.LLM_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/";
+    process.env.LLM_API_KEY = "test-key";
+    process.env.LLM_MODEL = "gemini-3.5-flash-lite";
+
+    const service = new LlmService();
+    const internal = service as unknown as {
+      openaiClient: { chat: { completions: { create: (...args: unknown[]) => Promise<unknown> } } };
+    };
+
+    const capturedPayloads: Array<{ messages: unknown[] }> = [];
+    const createSpy = vi
+      .spyOn(internal.openaiClient.chat.completions, "create")
+      .mockImplementationOnce((payload: unknown) => {
+        capturedPayloads.push(payload as { messages: unknown[] });
+        return Promise.resolve({
+          choices: [
+            {
+              message: {
+                role: "assistant",
+                content: null,
+                tool_calls: [
+                  {
+                    id: "call_1",
+                    type: "function",
+                    function: { name: "detect_anomalies", arguments: '{"lookbackDays":14}' },
+                    extra_content: { google: { thought_signature: "sig_abc_123" } },
+                  },
+                ],
+              },
+            },
+          ],
+          usage: { total_tokens: 42 },
+        });
+      })
+      .mockImplementationOnce((payload: unknown) => {
+        capturedPayloads.push(payload as { messages: unknown[] });
+        return Promise.resolve({
+          choices: [{ message: { role: "assistant", content: "Готовый ответ от Gemini" } }],
+          usage: { total_tokens: 58 },
+        });
+      });
+
+    const messages: LlmChatMessage[] = [{ role: "user", content: "Найди аномалии" }];
+    const turn1 = await service.runCompletionStep(messages, AGENT_OPENAI_TOOLS);
+    expect(turn1.toolCalls[0]?.extraContent).toEqual({ google: { thought_signature: "sig_abc_123" } });
+
+    messages.push({
+      role: "assistant",
+      content: turn1.text || null,
+      toolCalls: turn1.toolCalls,
+      ...(turn1.extraContent ? { extraContent: turn1.extraContent } : {}),
+    });
+    messages.push({
+      role: "tool",
+      toolCallId: "call_1",
+      toolName: "detect_anomalies",
+      content: JSON.stringify({ anomalies: [] }),
+    });
+
+    const turn2 = await service.runCompletionStep(messages, AGENT_OPENAI_TOOLS);
+    expect(turn2.text).toBe("Готовый ответ от Gemini");
+    expect(createSpy).toHaveBeenCalledTimes(2);
+
+    const turn2AssistantMsg = capturedPayloads[1]?.messages[1] as {
+      tool_calls?: Array<{ extra_content?: unknown }>;
+    };
+    expect(turn2AssistantMsg.tool_calls?.[0]?.extra_content).toEqual({
+      google: { thought_signature: "sig_abc_123" },
+    });
+  });
 });

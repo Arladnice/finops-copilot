@@ -246,6 +246,7 @@ export class AgentsService implements OnModuleDestroy {
             role: "assistant",
             content: llmTurn.text || null,
             toolCalls: llmTurn.toolCalls,
+            ...(llmTurn.extraContent ? { extraContent: llmTurn.extraContent } : {}),
           });
 
           for (const call of llmTurn.toolCalls) {

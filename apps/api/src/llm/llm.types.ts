@@ -11,12 +11,14 @@ export interface LlmToolCall {
   id: string;
   name: string;
   argumentsJson: string;
+  extraContent?: Record<string, unknown>;
 }
 
 export interface LlmTurnResult {
   text: string;
   toolCalls: LlmToolCall[];
   totalTokens: number;
+  extraContent?: Record<string, unknown>;
 }
 
 export type LlmChatMessage =
@@ -28,6 +30,7 @@ export type LlmChatMessage =
       role: "assistant";
       content: string | null;
       toolCalls?: LlmToolCall[];
+      extraContent?: Record<string, unknown>;
     }
   | {
       role: "tool";

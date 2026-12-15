@@ -125,8 +125,8 @@ export class LlmService {
         };
       }
       if (msg.role === "assistant" && msg.toolCalls && msg.toolCalls.length > 0) {
-        return {
-          role: "assistant",
+        const assistantMsg = {
+          role: "assistant" as const,
           content: msg.content ?? "",
           tool_calls: msg.toolCalls.map((tc) => ({
             id: tc.id,
@@ -135,8 +135,11 @@ export class LlmService {
               name: tc.name,
               arguments: tc.argumentsJson,
             },
+            ...(tc.extraContent ? { extra_content: tc.extraContent } : {}),
           })),
+          ...(msg.extraContent ? { extra_content: msg.extraContent } : {}),
         };
+        return assistantMsg;
       }
       return {
         role: msg.role,
@@ -158,14 +161,17 @@ export class LlmService {
     );
 
     const choice = response.choices[0]?.message;
+    const choiceExtra = this.extractExtraContent(choice);
     const rawToolCalls = choice?.tool_calls ?? [];
     const toolCalls: LlmToolCall[] = [];
     for (const tc of rawToolCalls) {
       if (tc.type === "function") {
+        const tcExtra = this.extractExtraContent(tc);
         toolCalls.push({
           id: tc.id,
           name: tc.function.name,
           argumentsJson: tc.function.arguments,
+          ...(tcExtra ? { extraContent: tcExtra } : {}),
         });
       }
     }
@@ -174,7 +180,19 @@ export class LlmService {
       text: choice?.content ?? "",
       toolCalls,
       totalTokens: response.usage?.total_tokens ?? 0,
+      ...(choiceExtra ? { extraContent: choiceExtra } : {}),
     };
+  }
+
+  private extractExtraContent(value: unknown): Record<string, unknown> | undefined {
+    if (!value || typeof value !== "object" || !("extra_content" in value)) {
+      return undefined;
+    }
+    const candidate = (value as { extra_content?: unknown }).extra_content;
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
+      return undefined;
+    }
+    return candidate as Record<string, unknown>;
   }
 
   private runDemoPlanner(messages: LlmChatMessage[]): LlmTurnResult {
