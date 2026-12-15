@@ -13,6 +13,7 @@ import {
   type ExportJobPayload,
   type ExportJobResult,
 } from "./exports.constants.js";
+import { AnalyticsService } from "../analytics/analytics.service.js";
 import { buildTransactionsWhereInput } from "../analytics/transactions-where.util.js";
 import { AuditService } from "../audit/audit.service.js";
 import { PrismaService } from "../prisma/prisma.service.js";
@@ -26,6 +27,7 @@ export class ExportsProcessor extends WorkerHost {
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
     private readonly auditService: AuditService,
+    private readonly analyticsService: AnalyticsService,
   ) {
     super();
   }
@@ -54,7 +56,8 @@ export class ExportsProcessor extends WorkerHost {
     );
 
     try {
-      const where = buildTransactionsWhereInput(workspaceId, filters);
+      const referenceNow = filters.periodDays ? await this.analyticsService.getReferenceNow(workspaceId) : undefined;
+      const where = buildTransactionsWhereInput(workspaceId, filters, referenceNow);
       const total = await this.prisma.transaction.count({ where });
 
       const lines: string[] = [EXPORT_CSV_HEADER];
