@@ -22,8 +22,6 @@ import {
 import { FilterToolbar } from "@features/analytics-filters/ui/filter-toolbar";
 import { LoginPanel } from "@features/auth-session/ui/login-panel";
 import { RoleSwitcher } from "@features/auth-session/ui/role-switcher";
-import { useCopilotStream } from "@features/copilot-chat/model/useCopilotStream";
-import { CopilotWorkspace } from "@features/copilot-chat/ui/copilot-workspace";
 import { CopilotPreview } from "@features/copilot-prompt";
 import { ExportCsvButton } from "@features/transactions-table/ui/export-csv-button";
 import { TransactionsVirtualTable } from "@features/transactions-table/ui/transactions-virtual-table";
@@ -41,15 +39,30 @@ import { AuditLogPanel } from "@widgets/audit-log-panel/ui/audit-log-panel";
 import { KpiOverview } from "@widgets/kpi-overview";
 import { RevenueDashboard } from "@widgets/revenue-dashboard/ui/revenue-dashboard";
 
-interface AnalyticsDataState {
+import { CopilotSection, type CopilotSectionHandle } from "./copilot-section";
+
+interface MetricsDataState {
   loadedKey: string | null;
   kpi: KpiSummary | null;
   timeseries: TimeseriesPoint[];
+  errorMessage: string | null;
+}
+
+interface AnomaliesDataState {
+  loadedKey: string | null;
   anomalies: AnomalyItem[];
-  auditLogs: AuditLogDto[];
+  errorMessage: string | null;
+}
+
+interface AuditDataState {
+  loadedKey: string | null;
+  logs: AuditLogDto[];
+  errorMessage: string | null;
+}
+
+interface HealthMetaState {
   llmMode?: "demo" | "openai_compatible";
   llmModel?: string;
-  errorMessage: string | null;
 }
 
 interface TransactionsDataState {
@@ -57,6 +70,37 @@ interface TransactionsDataState {
   pageData: TransactionPagedModel;
   errorMessage: string | null;
 }
+
+const INITIAL_METRICS_STATE: MetricsDataState = {
+  loadedKey: null,
+  kpi: null,
+  timeseries: [],
+  errorMessage: null,
+};
+
+const INITIAL_ANOMALIES_STATE: AnomaliesDataState = {
+  loadedKey: null,
+  anomalies: [],
+  errorMessage: null,
+};
+
+const INITIAL_AUDIT_STATE: AuditDataState = {
+  loadedKey: null,
+  logs: [],
+  errorMessage: null,
+};
+
+const INITIAL_TX_STATE: TransactionsDataState = {
+  loadedKey: null,
+  pageData: {
+    items: [],
+    total: 0,
+    page: 1,
+    pageSize: 50,
+    totalPages: 0,
+  },
+  errorMessage: null,
+};
 
 function mapAnomalyMetricToStatus(metric: AnomalyItem["metric"]): TransactionStatus | undefined {
   if (metric === "failed_rate") {
@@ -77,32 +121,35 @@ export function WorkspaceClient() {
   const filters = useMemo(() => parseWorkspaceFilters(new URLSearchParams(searchParams.toString())), [searchParams]);
 
   const workspaceId = activeMembership?.workspaceId;
-  const copilotSectionRef = useRef<HTMLDivElement | null>(null);
-  const tableSectionRef = useRef<HTMLDivElement | null>(null);
+  const scopeKey = isAuthenticated && workspaceId ? workspaceId : null;
 
-  const [analyticsRetryNonce, setAnalyticsRetryNonce] = useState(0);
+  const copilotSectionRef = useRef<CopilotSectionHandle | null>(null);
+  const tableSectionRef = useRef<HTMLDivElement | null>(null);
+  const latestFiltersRef = useRef<WorkspaceUrlFilters>(filters);
+
+  useEffect(() => {
+    latestFiltersRef.current = filters;
+  }, [filters]);
+
+  const [metricsRetryNonce, setMetricsRetryNonce] = useState(0);
+  const [anomaliesRetryNonce, setAnomaliesRetryNonce] = useState(0);
+  const [auditRetryNonce, setAuditRetryNonce] = useState(0);
   const [txRetryNonce, setTxRetryNonce] = useState(0);
 
-  const [analyticsState, setAnalyticsState] = useState<AnalyticsDataState>({
-    loadedKey: null,
-    kpi: null,
-    timeseries: [],
-    anomalies: [],
-    auditLogs: [],
-    errorMessage: null,
-  });
+  const [prevScopeKey, setPrevScopeKey] = useState<string | null>(scopeKey);
+  const [metricsState, setMetricsState] = useState<MetricsDataState>(INITIAL_METRICS_STATE);
+  const [anomaliesState, setAnomaliesState] = useState<AnomaliesDataState>(INITIAL_ANOMALIES_STATE);
+  const [auditState, setAuditState] = useState<AuditDataState>(INITIAL_AUDIT_STATE);
+  const [healthMeta, setHealthMeta] = useState<HealthMetaState>({});
+  const [txState, setTxState] = useState<TransactionsDataState>(INITIAL_TX_STATE);
 
-  const [txState, setTxState] = useState<TransactionsDataState>({
-    loadedKey: null,
-    pageData: {
-      items: [],
-      total: 0,
-      page: 1,
-      pageSize: 50,
-      totalPages: 0,
-    },
-    errorMessage: null,
-  });
+  if (prevScopeKey !== scopeKey) {
+    setPrevScopeKey(scopeKey);
+    setMetricsState(INITIAL_METRICS_STATE);
+    setAnomaliesState(INITIAL_ANOMALIES_STATE);
+    setAuditState(INITIAL_AUDIT_STATE);
+    setTxState(INITIAL_TX_STATE);
+  }
 
   const refreshAuditLogs = useCallback(() => {
     if (!workspaceId || !canViewAudit) {
@@ -110,9 +157,10 @@ export function WorkspaceClient() {
     }
     void fetchAuditLogs(workspaceId, 1, 9)
       .then((auditRes) => {
-        setAnalyticsState((prev) => ({
+        setAuditState((prev) => ({
           ...prev,
-          auditLogs: auditRes.items,
+          logs: auditRes.items,
+          errorMessage: null,
         }));
       })
       .catch(() => {
@@ -120,61 +168,58 @@ export function WorkspaceClient() {
       });
   }, [canViewAudit, workspaceId]);
 
-  const copilot = useCopilotStream(workspaceId, activeMembership?.dailyAiQuota ?? 50, user?.id, refreshAuditLogs);
-
-  const analyticsKey = workspaceId
-    ? `${workspaceId}:${filters.periodDays}:${filters.segment ?? "ALL"}:${canViewAudit ? "audit" : "no-audit"}:${analyticsRetryNonce}`
+  const metricsKey = workspaceId
+    ? `${workspaceId}:${filters.periodDays}:${filters.segment ?? "ALL"}:${metricsRetryNonce}`
     : null;
-
+  const anomaliesKey = workspaceId ? `${workspaceId}:${anomaliesRetryNonce}` : null;
+  const auditKey = workspaceId && canViewAudit ? `${workspaceId}:${auditRetryNonce}` : null;
   const txKey = workspaceId
     ? `${workspaceId}:${filters.page}:${filters.pageSize}:${filters.sortBy}:${filters.sortDir}:${filters.status ?? "ALL"}:${filters.segment ?? "ALL"}:${filters.periodDays}:${filters.search}:${txRetryNonce}`
     : null;
 
-  const isLoadingAnalytics = Boolean(isAuthenticated && analyticsKey && analyticsState.loadedKey !== analyticsKey);
+  const isLoadingMetrics = Boolean(isAuthenticated && metricsKey && metricsState.loadedKey !== metricsKey);
+  const isLoadingAnomalies = Boolean(isAuthenticated && anomaliesKey && anomaliesState.loadedKey !== anomaliesKey);
+  const isLoadingAudit = Boolean(isAuthenticated && auditKey && auditState.loadedKey !== auditKey);
   const isLoadingTransactions = Boolean(isAuthenticated && txKey && txState.loadedKey !== txKey);
 
   const updateUrlFilters = useCallback(
     (patch: Partial<WorkspaceUrlFilters>, shouldResetPage = true) => {
+      const base = latestFiltersRef.current;
       const next: WorkspaceUrlFilters = {
-        ...filters,
+        ...base,
         ...patch,
-        page: patch.page ?? (shouldResetPage ? 1 : filters.page),
+        page: patch.page ?? (shouldResetPage ? 1 : base.page),
       };
+      latestFiltersRef.current = next;
       const qs = serializeWorkspaceFilters(next);
       router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
     },
-    [filters, pathname, router],
+    [pathname, router],
   );
 
+  // Filter-dependent analytics: KPI summary + daily timeseries
   useEffect(() => {
-    if (!isAuthenticated || !workspaceId || !analyticsKey) {
+    if (!isAuthenticated || !workspaceId || !metricsKey) {
       return;
     }
 
     let isCancelled = false;
     const controller = new AbortController();
 
-    const loadAnalytics = async () => {
+    const loadMetrics = async () => {
       try {
-        const [kpiRes, tsRes, anomaliesRes, auditRes, healthRes] = await Promise.all([
+        const [kpiRes, tsRes] = await Promise.all([
           fetchKpiSummary(workspaceId, { periodDays: filters.periodDays, segment: filters.segment }, controller.signal),
           fetchTimeseries(workspaceId, { periodDays: filters.periodDays, segment: filters.segment }, controller.signal),
-          fetchAnomalies(workspaceId, 14, controller.signal),
-          canViewAudit ? fetchAuditLogs(workspaceId, 1, 9, controller.signal) : Promise.resolve(null),
-          fetchApiHealth(controller.signal).catch(() => null),
         ]);
 
         if (isCancelled) {
           return;
         }
-        setAnalyticsState({
-          loadedKey: analyticsKey,
+        setMetricsState({
+          loadedKey: metricsKey,
           kpi: kpiRes,
           timeseries: tsRes.points,
-          anomalies: anomaliesRes.anomalies,
-          auditLogs: auditRes ? auditRes.items : [],
-          llmMode: healthRes?.llmMode,
-          llmModel: healthRes?.llmModel,
           errorMessage: null,
         });
       } catch (error) {
@@ -182,24 +227,134 @@ export function WorkspaceClient() {
           return;
         }
         const message =
-          error instanceof ApiError
-            ? error.message
-            : "Не удалось загрузить аналитику и аномалии. Проверьте соединение.";
-        setAnalyticsState((prev) => ({
+          error instanceof ApiError ? error.message : "Не удалось загрузить KPI и график динамики. Проверьте сеть.";
+        setMetricsState((prev) => ({
           ...prev,
-          loadedKey: analyticsKey,
+          loadedKey: metricsKey,
           errorMessage: message,
         }));
       }
     };
 
-    void loadAnalytics();
+    void loadMetrics();
     return () => {
       isCancelled = true;
       controller.abort();
     };
-  }, [analyticsKey, canViewAudit, filters.periodDays, filters.segment, isAuthenticated, workspaceId]);
+  }, [filters.periodDays, filters.segment, isAuthenticated, metricsKey, workspaceId]);
 
+  // Filter-independent workspace anomalies (fixed 14-day window)
+  useEffect(() => {
+    if (!isAuthenticated || !workspaceId || !anomaliesKey) {
+      return;
+    }
+
+    let isCancelled = false;
+    const controller = new AbortController();
+
+    const loadAnomalies = async () => {
+      try {
+        const anomaliesRes = await fetchAnomalies(workspaceId, 14, controller.signal);
+        if (isCancelled) {
+          return;
+        }
+        setAnomaliesState({
+          loadedKey: anomaliesKey,
+          anomalies: anomaliesRes.anomalies,
+          errorMessage: null,
+        });
+      } catch (error) {
+        if (isCancelled) {
+          return;
+        }
+        const message =
+          error instanceof ApiError ? error.message : "Не удалось загрузить аномалии. Проверьте соединение.";
+        setAnomaliesState((prev) => ({
+          ...prev,
+          loadedKey: anomaliesKey,
+          errorMessage: message,
+        }));
+      }
+    };
+
+    void loadAnomalies();
+    return () => {
+      isCancelled = true;
+      controller.abort();
+    };
+  }, [anomaliesKey, isAuthenticated, workspaceId]);
+
+  // Filter-independent audit logs
+  useEffect(() => {
+    if (!isAuthenticated || !workspaceId || !auditKey || !canViewAudit) {
+      return;
+    }
+
+    let isCancelled = false;
+    const controller = new AbortController();
+
+    const loadAudit = async () => {
+      try {
+        const auditRes = await fetchAuditLogs(workspaceId, 1, 9, controller.signal);
+        if (isCancelled) {
+          return;
+        }
+        setAuditState({
+          loadedKey: auditKey,
+          logs: auditRes.items,
+          errorMessage: null,
+        });
+      } catch (error) {
+        if (isCancelled) {
+          return;
+        }
+        const message =
+          error instanceof ApiError ? error.message : "Не удалось загрузить журнал аудита. Попробуйте снова.";
+        setAuditState((prev) => ({
+          ...prev,
+          loadedKey: auditKey,
+          errorMessage: message,
+        }));
+      }
+    };
+
+    void loadAudit();
+    return () => {
+      isCancelled = true;
+      controller.abort();
+    };
+  }, [auditKey, canViewAudit, isAuthenticated, workspaceId]);
+
+  // Filter-independent API health / LLM metadata
+  useEffect(() => {
+    if (!isAuthenticated) {
+      return;
+    }
+
+    let isCancelled = false;
+    const controller = new AbortController();
+
+    void fetchApiHealth(controller.signal)
+      .then((healthRes) => {
+        if (isCancelled) {
+          return;
+        }
+        setHealthMeta({
+          llmMode: healthRes.llmMode,
+          llmModel: healthRes.llmModel,
+        });
+      })
+      .catch(() => {
+        // Non-blocking health check
+      });
+
+    return () => {
+      isCancelled = true;
+      controller.abort();
+    };
+  }, [isAuthenticated]);
+
+  // Paginated transactions table
   useEffect(() => {
     if (!isAuthenticated || !workspaceId || !txKey) {
       return;
@@ -268,19 +423,16 @@ export function WorkspaceClient() {
 
   const handleSortChange = useCallback(
     (sortBy: TransactionSortBy) => {
-      const nextDir = filters.sortBy === sortBy && filters.sortDir === "desc" ? "asc" : "desc";
+      const current = latestFiltersRef.current;
+      const nextDir = current.sortBy === sortBy && current.sortDir === "desc" ? "asc" : "desc";
       updateUrlFilters({ sortBy, sortDir: nextDir }, true);
     },
-    [filters.sortBy, filters.sortDir, updateUrlFilters],
+    [updateUrlFilters],
   );
 
-  const handleInvestigateAnomaly = useCallback(
-    (prompt: string) => {
-      copilotSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-      void copilot.startRun(prompt);
-    },
-    [copilot],
-  );
+  const handleInvestigateAnomaly = useCallback((prompt: string) => {
+    copilotSectionRef.current?.startInvestigation(prompt);
+  }, []);
 
   const handleInspectAnomalyTransactions = useCallback(
     (anomaly: AnomalyItem) => {
@@ -298,8 +450,14 @@ export function WorkspaceClient() {
   );
 
   const handleRetryData = () => {
-    if (analyticsState.errorMessage) {
-      setAnalyticsRetryNonce((prev) => prev + 1);
+    if (metricsState.errorMessage) {
+      setMetricsRetryNonce((prev) => prev + 1);
+    }
+    if (anomaliesState.errorMessage) {
+      setAnomaliesRetryNonce((prev) => prev + 1);
+    }
+    if (auditState.errorMessage) {
+      setAuditRetryNonce((prev) => prev + 1);
     }
     if (txState.errorMessage) {
       setTxRetryNonce((prev) => prev + 1);
@@ -316,7 +474,11 @@ export function WorkspaceClient() {
     );
   }
 
-  const combinedError = analyticsState.errorMessage ?? txState.errorMessage;
+  const combinedError =
+    metricsState.errorMessage ??
+    anomaliesState.errorMessage ??
+    (canViewAudit ? auditState.errorMessage : null) ??
+    txState.errorMessage;
 
   return (
     <div className="space-y-6">
@@ -357,13 +519,14 @@ export function WorkspaceClient() {
         </div>
       ) : null}
 
-      <KpiOverview kpi={analyticsState.kpi} isLoading={isLoadingAnalytics} />
+      <KpiOverview kpi={metricsState.kpi} isLoading={isLoadingMetrics} />
 
       <RevenueDashboard
-        points={analyticsState.timeseries}
-        anomalies={analyticsState.anomalies}
+        points={metricsState.timeseries}
+        anomalies={anomaliesState.anomalies}
         canRunCopilot={canRunCopilot}
-        isLoading={isLoadingAnalytics}
+        isLoading={isLoadingMetrics}
+        isAnomaliesLoading={isLoadingAnomalies}
         onInvestigateAnomaly={handleInvestigateAnomaly}
         onInspectAnomalyTransactions={handleInspectAnomalyTransactions}
       />
@@ -404,38 +567,22 @@ export function WorkspaceClient() {
           />
         </div>
 
-        <div ref={copilotSectionRef} className="xl:col-span-5">
-          <CopilotWorkspace
-            prompt={copilot.prompt}
-            status={copilot.status}
-            activeRunId={copilot.activeRunId}
-            steps={copilot.steps}
-            widgets={copilot.widgets}
-            streamedText={copilot.streamedText}
-            errorMessage={copilot.errorMessage}
-            remainingQuota={copilot.remainingQuota}
-            dailyAiQuota={copilot.dailyAiQuota}
-            llmMode={analyticsState.llmMode}
-            llmModel={analyticsState.llmModel}
-            recentRuns={copilot.recentRuns}
-            totalRuns={copilot.totalRuns}
-            hasMoreRuns={copilot.hasMoreRuns}
-            isLoadingHistory={copilot.isLoadingHistory}
-            isLoadingMoreRuns={copilot.isLoadingMoreRuns}
-            isFallbackUsed={copilot.isFallbackUsed}
-            lastRunDurationMs={copilot.lastRunDurationMs}
-            lastRunTokens={copilot.lastRunTokens}
-            onChangePrompt={copilot.setPrompt}
-            onStartRun={copilot.startRun}
-            onStopRun={copilot.stopRun}
-            onSelectRun={copilot.loadHistoricalRun}
-            onLoadMoreRuns={copilot.loadMoreRuns}
-            onDeleteRun={copilot.deleteRun}
-          />
-        </div>
+        <CopilotSection
+          ref={copilotSectionRef}
+          workspaceId={workspaceId}
+          dailyAiQuota={activeMembership?.dailyAiQuota ?? 50}
+          userId={user?.id}
+          llmMode={healthMeta.llmMode}
+          llmModel={healthMeta.llmModel}
+          onAuditEvent={refreshAuditLogs}
+        />
       </div>
 
-      <AuditLogPanel logs={analyticsState.auditLogs} canViewAudit={canViewAudit} />
+      <AuditLogPanel
+        logs={canViewAudit ? auditState.logs : []}
+        canViewAudit={canViewAudit}
+        isLoading={isLoadingAudit}
+      />
     </div>
   );
 }

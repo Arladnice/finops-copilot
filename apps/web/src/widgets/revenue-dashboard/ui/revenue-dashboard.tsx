@@ -13,6 +13,7 @@ interface RevenueDashboardProps {
   anomalies: AnomalyItem[];
   canRunCopilot: boolean;
   isLoading: boolean;
+  isAnomaliesLoading?: boolean;
   onInvestigateAnomaly: (prompt: string) => void;
   onInspectAnomalyTransactions?: (anomaly: AnomalyItem) => void;
 }
@@ -28,10 +29,14 @@ export function RevenueDashboard({
   anomalies,
   canRunCopilot,
   isLoading,
+  isAnomaliesLoading,
   onInvestigateAnomaly,
   onInspectAnomalyTransactions,
 }: RevenueDashboardProps) {
   const [chartMode, setChartMode] = useState<"revenue" | "failures">("revenue");
+  const isAnomalySectionLoading = isAnomaliesLoading ?? isLoading;
+  const isChartSkeletonVisible = isLoading && points.length === 0;
+  const isAnomaliesSkeletonVisible = isAnomalySectionLoading && anomalies.length === 0;
 
   const series = useMemo(() => {
     if (chartMode === "revenue") {
@@ -50,7 +55,7 @@ export function RevenueDashboard({
   }, [chartMode, points]);
 
   return (
-    <section className="grid gap-4 lg:grid-cols-12" aria-busy={isLoading}>
+    <section className="grid gap-4 lg:grid-cols-12" aria-busy={isLoading || isAnomalySectionLoading}>
       <div className="rounded-2xl border border-slate-800 bg-slate-900/75 p-5 lg:col-span-7">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -86,13 +91,35 @@ export function RevenueDashboard({
           </div>
         </div>
 
-        <AnalyticsChart
-          chartType={chartMode === "revenue" ? "line" : "bar"}
-          series={series}
-          accentColor={chartMode === "revenue" ? "sky" : "rose"}
-          valueFormatter={(val) => (chartMode === "revenue" ? formatUsdFromCents(val * 100) : `${val} отк.`)}
-          height={210}
-        />
+        {isChartSkeletonVisible ? (
+          <div
+            data-testid="revenue-chart-skeleton"
+            aria-label="Загрузка графика динамики"
+            className="flex h-[210px] animate-pulse flex-col justify-between rounded-xl border border-slate-800 bg-slate-950/60 p-4"
+          >
+            <div className="h-3 w-36 rounded bg-slate-800" />
+            <div className="flex h-32 items-end gap-2">
+              {[45, 70, 55, 85, 65, 95, 60, 75, 50, 80].map((heightPct, idx) => (
+                <div key={idx} className="flex-1 rounded-t bg-slate-800/80" style={{ height: `${heightPct}%` }} />
+              ))}
+            </div>
+            <div className="flex justify-between">
+              <div className="h-2.5 w-12 rounded bg-slate-800/70" />
+              <div className="h-2.5 w-12 rounded bg-slate-800/70" />
+              <div className="h-2.5 w-12 rounded bg-slate-800/70" />
+            </div>
+          </div>
+        ) : (
+          <div className={isLoading ? "opacity-60 transition-opacity" : "transition-opacity"}>
+            <AnalyticsChart
+              chartType={chartMode === "revenue" ? "line" : "bar"}
+              series={series}
+              accentColor={chartMode === "revenue" ? "sky" : "rose"}
+              valueFormatter={(val) => (chartMode === "revenue" ? formatUsdFromCents(val * 100) : `${val} отк.`)}
+              height={210}
+            />
+          </div>
+        )}
       </div>
 
       <div className="flex flex-col rounded-2xl border border-slate-800 bg-slate-900/75 p-5 lg:col-span-5">
@@ -101,13 +128,36 @@ export function RevenueDashboard({
             <AlertOctagon className="h-4 w-4 text-rose-400" />
             <h2 className="text-base font-semibold text-slate-100">Обнаруженные аномалии (z-score)</h2>
           </div>
-          <StatusBadge tone={anomalies.length > 0 ? "rose" : "emerald"}>
-            {anomalies.length > 0 ? `${anomalies.length} аномалий` : "Норма"}
-          </StatusBadge>
+          {isAnomaliesSkeletonVisible ? (
+            <StatusBadge tone="slate">Загрузка...</StatusBadge>
+          ) : (
+            <StatusBadge tone={anomalies.length > 0 ? "rose" : "emerald"}>
+              {anomalies.length > 0 ? `${anomalies.length} аномалий` : "Норма"}
+            </StatusBadge>
+          )}
         </div>
 
         <div className="flex-1 space-y-2.5 overflow-y-auto pr-2" style={{ maxHeight: "235px" }}>
-          {anomalies.length === 0 ? (
+          {isAnomaliesSkeletonVisible ? (
+            <div data-testid="anomalies-skeleton" aria-label="Загрузка аномалий" className="space-y-2.5">
+              {[0, 1].map((idx) => (
+                <div key={idx} className="animate-pulse rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <div className="h-4 w-12 rounded bg-slate-800" />
+                      <div className="h-3 w-20 rounded bg-slate-800/80" />
+                    </div>
+                    <div className="h-3 w-10 rounded bg-slate-800/80" />
+                  </div>
+                  <div className="mt-2.5 h-3 w-4/5 rounded bg-slate-800" />
+                  <div className="mt-2 flex justify-end gap-2">
+                    <div className="h-6 w-28 rounded bg-slate-800/80" />
+                    <div className="h-6 w-28 rounded bg-slate-800/80" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : anomalies.length === 0 ? (
             <div className="flex h-36 items-center justify-center rounded-xl border border-slate-800 bg-slate-950/60 text-xs text-slate-500">
               Статистических отклонений за 14 дней не найдено
             </div>

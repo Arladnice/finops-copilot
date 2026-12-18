@@ -2,7 +2,7 @@
 
 import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Search } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Loader2, Search } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import type { SortDirection, TransactionModel, TransactionSortBy, TransactionStatus } from "@finops/shared";
@@ -70,6 +70,8 @@ export function TransactionsVirtualTable({
   const [prevSearchQuery, setPrevSearchQuery] = useState(searchQuery);
   const [draftSearch, setDraftSearch] = useState(searchQuery);
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestSearchQueryRef = useRef(searchQuery);
+  const onChangeSearchRef = useRef(onChangeSearch);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
   if (prevSearchQuery !== searchQuery) {
@@ -78,9 +80,22 @@ export function TransactionsVirtualTable({
   }
 
   useEffect(() => {
+    onChangeSearchRef.current = onChangeSearch;
+  }, [onChangeSearch]);
+
+  useEffect(() => {
+    latestSearchQueryRef.current = searchQuery;
+    if (searchTimerRef.current) {
+      clearTimeout(searchTimerRef.current);
+      searchTimerRef.current = null;
+    }
+  }, [searchQuery]);
+
+  useEffect(() => {
     return () => {
       if (searchTimerRef.current) {
         clearTimeout(searchTimerRef.current);
+        searchTimerRef.current = null;
       }
     };
   }, []);
@@ -95,9 +110,17 @@ export function TransactionsVirtualTable({
     setDraftSearch(nextValue);
     if (searchTimerRef.current) {
       clearTimeout(searchTimerRef.current);
+      searchTimerRef.current = null;
+    }
+    const normalized = nextValue.trim();
+    if (normalized === latestSearchQueryRef.current) {
+      return;
     }
     searchTimerRef.current = setTimeout(() => {
-      onChangeSearch(nextValue.trim());
+      searchTimerRef.current = null;
+      if (normalized !== latestSearchQueryRef.current) {
+        onChangeSearchRef.current(normalized);
+      }
     }, 300);
   };
 
@@ -167,11 +190,16 @@ export function TransactionsVirtualTable({
   });
 
   const rows = table.getRowModel().rows;
+  const isRefreshingRows = isLoading && rows.length > 0;
+  const isOutOfRangePage = !isLoading && totalPages > 0 && page > totalPages;
+  const ariaRowCount = Math.max(total, rows.length) + 1;
+
   const rowVirtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollContainerRef.current,
     estimateSize: () => 44,
     overscan: 10,
+    initialRect: { width: 640, height: 430 },
   });
 
   const renderSortIcon = (colId: string) => {
@@ -189,13 +217,21 @@ export function TransactionsVirtualTable({
   };
 
   return (
-    <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
+    <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5" aria-busy={isLoading}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-slate-100">Реестр транзакций (виртуализированный)</h2>
-          <p className="text-xs text-slate-400">
-            Найдено записей: <span className="font-mono text-slate-200">{formatNumber(total)}</span> · TanStack Table +
-            Virtual
+          <p className="flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
+            <span>
+              Найдено записей: <span className="font-mono text-slate-200">{formatNumber(total)}</span> · TanStack Table
+              + Virtual
+            </span>
+            {isRefreshingRows ? (
+              <span role="status" className="inline-flex items-center gap-1 text-sky-400">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                Обновление...
+              </span>
+            ) : null}
           </p>
         </div>
 
@@ -242,9 +278,21 @@ export function TransactionsVirtualTable({
         ref={scrollContainerRef}
         className="mt-4 h-[430px] overflow-x-auto overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/60"
       >
-        <table aria-label="Таблица транзакций" className="block w-full min-w-[590px] text-left">
-          <thead className="sticky top-0 z-10 block border-b border-slate-800 bg-slate-900/95 backdrop-blur">
-            <tr className="grid grid-cols-[92px_minmax(115px,1.2fr)_92px_82px_72px_minmax(125px,1fr)] gap-2 px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+        <table
+          role="table"
+          aria-label="Таблица транзакций"
+          aria-rowcount={ariaRowCount}
+          className="block w-full min-w-[590px] text-left"
+        >
+          <thead
+            role="rowgroup"
+            className="sticky top-0 z-10 block border-b border-slate-800 bg-slate-900/95 backdrop-blur"
+          >
+            <tr
+              role="row"
+              aria-rowindex={1}
+              className="grid grid-cols-[92px_minmax(115px,1.2fr)_92px_82px_72px_minmax(125px,1fr)] gap-2 px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400"
+            >
               {table.getHeaderGroups()[0]?.headers.map((header) => {
                 const colId = header.column.id;
                 const isSortable = colId === "occurredAt" || colId === "amountCents" || colId === "status";
@@ -259,6 +307,7 @@ export function TransactionsVirtualTable({
                 return (
                   <th
                     key={header.id}
+                    role="columnheader"
                     aria-sort={ariaSort}
                     className="flex items-center gap-1 whitespace-nowrap font-semibold"
                   >
@@ -281,22 +330,43 @@ export function TransactionsVirtualTable({
           </thead>
 
           <tbody
-            className="relative block w-full"
+            role="rowgroup"
+            className={`relative block w-full transition-opacity ${isRefreshingRows ? "opacity-60" : ""}`}
             style={{ height: `${rows.length === 0 ? 370 : rowVirtualizer.getTotalSize()}px` }}
           >
             {rows.length === 0 ? (
-              <tr className="flex h-full items-center justify-center text-xs text-slate-500">
-                <td colSpan={columns.length}>
-                  {isLoading ? "Загрузка транзакций..." : "Нет транзакций по заданным фильтрам"}
+              <tr role="row" className="flex h-full items-center justify-center text-xs text-slate-500">
+                <td role="cell" colSpan={columns.length}>
+                  {isLoading ? (
+                    "Загрузка транзакций..."
+                  ) : isOutOfRangePage ? (
+                    <div className="flex flex-col items-center gap-2 text-center">
+                      <span>
+                        Страница {page} вне диапазона (доступно: {totalPages}).
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onChangePage(1)}
+                        className="rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 text-xs font-medium text-sky-300 transition hover:bg-sky-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+                      >
+                        Вернуться на страницу 1
+                      </button>
+                    </div>
+                  ) : (
+                    "Нет транзакций по заданным фильтрам"
+                  )}
                 </td>
               </tr>
             ) : (
               rowVirtualizer.getVirtualItems().map((virtualRow) => {
                 const row = rows[virtualRow.index];
                 if (!row) return null;
+                const rowIndex = (Math.max(1, page) - 1) * pageSize + virtualRow.index + 2;
                 return (
                   <tr
                     key={row.id}
+                    role="row"
+                    aria-rowindex={rowIndex}
                     style={{
                       height: `${virtualRow.size}px`,
                       transform: `translateY(${virtualRow.start}px)`,
@@ -304,7 +374,7 @@ export function TransactionsVirtualTable({
                     className="absolute top-0 left-0 grid w-full grid-cols-[92px_minmax(115px,1.2fr)_92px_82px_72px_minmax(125px,1fr)] items-center gap-2 border-b border-slate-900/80 px-3 text-xs transition hover:bg-slate-900/50"
                   >
                     {row.getVisibleCells().map((cell) => (
-                      <td key={cell.id} className="min-w-0">
+                      <td key={cell.id} role="cell" className="min-w-0">
                         {flexRender(cell.column.columnDef.cell, cell.getContext())}
                       </td>
                     ))}
@@ -336,10 +406,19 @@ export function TransactionsVirtualTable({
             Страница <strong className="text-slate-200">{page}</strong> из{" "}
             <strong className="text-slate-200">{Math.max(1, totalPages)}</strong>
           </span>
+          {isOutOfRangePage && rows.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => onChangePage(1)}
+              className="rounded border border-sky-500/40 bg-sky-500/10 px-2 py-1 text-[11px] font-medium text-sky-300 transition hover:bg-sky-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+            >
+              Вернуться на страницу 1
+            </button>
+          ) : null}
           <button
             type="button"
             disabled={page <= 1 || isLoading}
-            onClick={() => onChangePage(page - 1)}
+            onClick={() => onChangePage(isOutOfRangePage ? totalPages : page - 1)}
             aria-label="Предыдущая страница"
             className="rounded border border-slate-700 p-1.5 text-slate-300 hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 disabled:opacity-40"
           >

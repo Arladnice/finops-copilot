@@ -12,6 +12,28 @@ import { type CreateExportRequest } from "@finops/shared";
 import { ApiError } from "@shared/api/http-client";
 
 const MAX_POLL_ATTEMPTS = 60;
+const POLL_INTERVAL_MS = 350;
+
+function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new DOMException("Aborted", "AbortError"));
+      return;
+    }
+
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
 
 interface ExportCsvButtonProps {
   workspaceId: string;
@@ -21,9 +43,21 @@ interface ExportCsvButtonProps {
 }
 
 export function ExportCsvButton({ workspaceId, filters, canExport, onExportCompleted }: ExportCsvButtonProps) {
+  const filtersKey = `${workspaceId}:${filters.periodDays ?? ""}:${filters.segment ?? ""}:${filters.status ?? ""}:${filters.search ?? ""}`;
+
   const [isExporting, setIsExporting] = useState(false);
   const [statusLabel, setStatusLabel] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [prevFiltersKey, setPrevFiltersKey] = useState(filtersKey);
   const abortRef = useRef<AbortController | null>(null);
+
+  if (prevFiltersKey !== filtersKey) {
+    setPrevFiltersKey(filtersKey);
+    if (!isExporting) {
+      setStatusLabel(null);
+      setErrorMessage(null);
+    }
+  }
 
   useEffect(() => {
     return () => {
@@ -41,10 +75,11 @@ export function ExportCsvButton({ workspaceId, filters, canExport, onExportCompl
     abortRef.current = controller;
 
     setIsExporting(true);
+    setErrorMessage(null);
     setStatusLabel("В очереди BullMQ...");
 
     try {
-      const initialJob = await enqueueTransactionsExport(workspaceId, filters);
+      const initialJob = await enqueueTransactionsExport(workspaceId, filters, controller.signal);
       let current = initialJob;
 
       for (let attempt = 0; attempt < MAX_POLL_ATTEMPTS; attempt += 1) {
@@ -56,7 +91,7 @@ export function ExportCsvButton({ workspaceId, filters, canExport, onExportCompl
         }
 
         setStatusLabel(`BullMQ: ${current.progress}%`);
-        await new Promise((resolve) => setTimeout(resolve, 350));
+        await abortableSleep(POLL_INTERVAL_MS, controller.signal);
         current = await fetchExportJobStatus(workspaceId, initialJob.jobId, controller.signal);
       }
 
@@ -66,16 +101,21 @@ export function ExportCsvButton({ workspaceId, filters, canExport, onExportCompl
 
       if (current.status === "completed" && current.filename) {
         setStatusLabel(`Готово (${current.rowCount ?? 0} строк)`);
-        await downloadExportCsv(workspaceId, current.jobId, current.filename);
-        onExportCompleted?.();
+        await downloadExportCsv(workspaceId, current.jobId, current.filename, controller.signal);
+        if (!controller.signal.aborted) {
+          onExportCompleted?.();
+        }
       } else if (current.status === "failed") {
-        setStatusLabel(current.error ?? "Ошибка экспорта");
+        setStatusLabel(null);
+        setErrorMessage(current.error ?? "Ошибка экспорта");
       } else {
-        setStatusLabel("Таймаут ожидания экспорта. Попробуйте сузить фильтры.");
+        setStatusLabel(null);
+        setErrorMessage("Таймаут ожидания экспорта. Попробуйте сузить фильтры.");
       }
     } catch (error) {
       if (!controller.signal.aborted) {
-        setStatusLabel(error instanceof ApiError ? error.message : "Ошибка экспорта");
+        setStatusLabel(null);
+        setErrorMessage(error instanceof ApiError ? error.message : "Ошибка экспорта");
       }
     } finally {
       if (!controller.signal.aborted) {
@@ -100,9 +140,15 @@ export function ExportCsvButton({ workspaceId, filters, canExport, onExportCompl
         )}
         Экспорт CSV
       </button>
-      <span aria-live="polite" className="font-mono text-[11px] text-slate-400">
-        {statusLabel ?? ""}
-      </span>
+      {errorMessage ? (
+        <span role="alert" className="font-mono text-[11px] text-rose-400">
+          {errorMessage}
+        </span>
+      ) : (
+        <span aria-live="polite" className="font-mono text-[11px] text-slate-400">
+          {statusLabel ?? ""}
+        </span>
+      )}
     </div>
   );
 }

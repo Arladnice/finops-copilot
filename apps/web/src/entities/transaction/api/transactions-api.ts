@@ -50,10 +50,12 @@ export async function fetchTransactionsPage(
 export async function enqueueTransactionsExport(
   workspaceId: string,
   filters: CreateExportRequest,
+  signal?: AbortSignal,
 ): Promise<ExportJobDto> {
   return apiFetch(`/workspaces/${workspaceId}/exports`, {
     method: "POST",
     body: filters,
+    signal,
     schema: exportJobDtoSchema,
   });
 }
@@ -69,21 +71,31 @@ export async function fetchExportJobStatus(
   });
 }
 
-export async function downloadExportCsv(workspaceId: string, jobId: string, filename: string): Promise<void> {
+export async function downloadExportCsv(
+  workspaceId: string,
+  jobId: string,
+  filename: string,
+  signal?: AbortSignal,
+): Promise<void> {
   const { apiUrl } = getClientEnv();
   const url = `${apiUrl}/workspaces/${workspaceId}/exports/${jobId}/download`;
 
   const requestFile = async (token: string | null) =>
     fetch(url, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
+      signal,
     });
 
   let response = await requestFile(getValidAccessToken());
-  if (response.status === 401) {
+  if (response.status === 401 && !signal?.aborted) {
     const refreshed = await forceRefreshAccessToken();
-    if (refreshed) {
+    if (refreshed && !signal?.aborted) {
       response = await requestFile(refreshed);
     }
+  }
+
+  if (signal?.aborted) {
+    return;
   }
 
   if (!response.ok) {
@@ -91,6 +103,10 @@ export async function downloadExportCsv(workspaceId: string, jobId: string, file
   }
 
   const blob = await response.blob();
+  if (signal?.aborted) {
+    return;
+  }
+
   const objectUrl = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = objectUrl;
