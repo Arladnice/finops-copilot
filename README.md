@@ -27,9 +27,9 @@
 
 ## Основные возможности
 
-1. **Авторизация и RBAC:** вход по email/паролю (с rate-limit в Redis на `/auth/login`) или быстрый выбор демо-роли (`OWNER`, `ANALYST`, `VIEWER`) с переключением ролей в шапке (`VIEWER` получает `403` на запуск AI-агента, экспорт CSV и чтение `AuditLog`). Cross-tenant доступ по `:runId` и `:workspaceId` закрыт проверкой принадлежности в `RolesGuard`.
+1. **Авторизация и RBAC:** вход по email/паролю (с rate-limit в Redis на `/auth/login`) или быстрый выбор демо-роли (`OWNER`, `ANALYST`, `VIEWER`) с переключением ролей в шапке (`VIEWER` получает `403` на запуск AI-агента, все эндпоинты CSV-экспорта — `POST /exports`, `GET /exports/:jobId`, `GET /exports/:jobId/download` — и чтение `AuditLog`). Cross-tenant доступ по `:runId` и `:workspaceId` закрыт проверкой принадлежности в `RolesGuard`.
 2. **Аналитика и детектор аномалий:** сид на **52 000 транзакций** за 90 дней включает заложенные инциденты (всплеск `3ds_challenge_timeout` / `gateway_504` в EU `ENTERPRISE` и рост возвратов `Pro Monthly`). С карточки аномалии можно сразу перейти в отфильтрованную таблицу транзакций или запустить расследование агентом.
-3. **AI Copilot (`@Sse()` + `AbortController`):** пошаговая трассировка `query_revenue_metrics → detect_anomalies → search_runbooks → emit_widget` с раскрытием аргументов шагов, рендер сгенерированного графика/таблицы, потоковый вывод ответа в Markdown (с копированием и экспортом `.md` postmortem), отмена запроса кнопкой «Остановить», история запусков с пагинацией и удалением (`DELETE /runs/:runId`).
+3. **AI Copilot (`@Sse()` + `AbortController`):** пошаговая трассировка `query_revenue_metrics → detect_anomalies → search_runbooks → emit_widget` с раскрытием аргументов шагов, рендер сгенерированного графика/таблицы, потоковый XSS-безопасный рендер Markdown (`MarkdownContent` без `dangerouslySetInnerHTML`: fenced code-блоки включая незакрытые при live SSE-стриминге, GFM-таблицы, цитаты, курсив и строгие `http(s)`-ссылки; копирование и экспорт `.md` postmortem), отмена запроса кнопкой «Остановить», история запусков с пагинацией и удалением (`DELETE /runs/:runId`).
 4. **Виртуализированная таблица и экспорт CSV (BullMQ):** фильтрация, поиск и сортировка синхронизированы с URL (`?status=FAILED&segment=ENTERPRISE`), строки виртуализированы через TanStack Table + Virtual, а экспорт вынесен в фоновую очередь BullMQ с прогрессом, gzip-сжатием готового CSV в Redis и скачиванием файла.
 5. **OpenAPI / Swagger:** интерактивная документация API доступна на [finops-copilot-api.onrender.com/api/docs](https://finops-copilot-api.onrender.com/api/docs) (локально — `http://localhost:4000/api/docs`, управляется переменной `ENABLE_SWAGGER`).
 
@@ -50,6 +50,7 @@
 - **Робастный детектор аномалий (Median + MAD):** вместо обычного среднего и σ используется медиана и MAD (`1.4826 * MAD`), чтобы многодневный инцидент не «размывал» сам себя в 14-дневном окне, а неполные текущие сутки UTC не давали ложных `revenue_drop`.
 - **Single-flight ротация refresh-токенов:** пароли хешируются через `crypto.scrypt` (`timingSafeEqual`), refresh-токены атомарно потребляются и ротируются в Redis (`GETDEL`), а фронтенд-клиент объединяет параллельные `401`-запросы за одним запросом `/auth/refresh`.
 - **Фоновый экспорт через BullMQ без `OFFSET`:** воркер `ExportsProcessor` читает транзакции курсорными батчами по 2 000 строк (`O(N)`), защищает CSV от formula injection, сжимает результат `gzip` перед записью в Redis (TTL 15 минут) и ограничивает хранение завершённых задач очереди.
+- **HTTP-безопасность и строгий RBAC экспорта:** в API отключён заголовок `x-powered-by` и подключён middleware базовых заголовков безопасности (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Cross-Origin-Resource-Policy: cross-origin` и `Strict-Transport-Security` в production). Роль `VIEWER` получает `403` на `POST /exports`, `GET /exports/:jobId` и `GET /exports/:jobId/download`.
 - **Строгие границы слоёв:** `dependency-cruiser` и `eslint-plugin-boundaries` запрещают циклические зависимости и обратные импорты (`shared <- entities <- features <- widgets <- app`).
 
 ---
@@ -97,11 +98,11 @@ docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
 
 Пароль для всех демо-пользователей: `FinopsDemo123!`
 
-| Email                | Роль      | Доступ                                                                                   |
-| -------------------- | --------- | ---------------------------------------------------------------------------------------- |
-| `owner@finops.dev`   | `OWNER`   | Полный доступ: аналитика, аудит, BullMQ-экспорт, AI Copilot                              |
-| `analyst@finops.dev` | `ANALYST` | Аналитика, аудит, BullMQ-экспорт, запуск и отмена AI Copilot                             |
-| `viewer@finops.dev`  | `VIEWER`  | Только чтение дашбордов и таблицы (`POST /runs`, `POST /exports`, `/audit-logs` → `403`) |
+| Email                | Роль      | Доступ                                                                               |
+| -------------------- | --------- | ------------------------------------------------------------------------------------ |
+| `owner@finops.dev`   | `OWNER`   | Полный доступ: аналитика, аудит, BullMQ-экспорт, AI Copilot                          |
+| `analyst@finops.dev` | `ANALYST` | Аналитика, аудит, BullMQ-экспорт, запуск и отмена AI Copilot                         |
+| `viewer@finops.dev`  | `VIEWER`  | Только чтение дашбордов и таблицы (`POST /runs`, `/exports*`, `/audit-logs` → `403`) |
 
 ---
 
@@ -114,6 +115,8 @@ docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
   - Поддерживается совместимость JSON-схем инструментов с Gemini и проброс `extra_content.google.thought_signature` между шагами tool-calling.
   - При сетевом сбое, таймауте или ошибке внешнего провайдера срабатывает автоматический fallback на `demo-simulator` (с сохранением `AbortError` при ручной отмене и отметкой `fallbackUsed` в `run.completed` и UI).
   - Внешний провайдер защищён двухуровневым лимитом в Redis (`LLM_DAILY_LIMIT_PER_IP` + дневная квота воркспейса).
-- **Гибридный поиск по регламентам (`pgvector` HNSW + FTS, RRF):** `search_runbooks` объединяет ранжирование по косинусному расстоянию (`pgvector` HNSW) и полнотекстовый поиск PostgreSQL (`to_tsvector` / GIN) через Reciprocal Rank Fusion (`1 / (60 + rank)`). При заданной `LLM_EMBEDDING_MODEL` в режиме `openai_compatible` векторы запрашиваются через `/embeddings` (с безопасным fallback); в `demo`-режиме используются **zero-cost детерминированные эмбеддинги** (FNV-1a по токенам и триграммам), позволяющие проверять `pgvector`-пайплайн без внешнего API.
+- **Гибридный поиск по регламентам (`pgvector` HNSW + FTS, RRF) и выравнивание эмбеддингов:** `search_runbooks` объединяет ранжирование по косинусному расстоянию (`pgvector` HNSW) и полнотекстовый поиск PostgreSQL (`to_tsvector` / GIN) через Reciprocal Rank Fusion (`1 / (60 + rank)`).
+  - `prisma/seed.ts` (а также ручная переиндексация `pnpm --filter @finops/api runbooks:reindex` / `--reindex-runbooks`) и рантайм `search_runbooks` используют единый конвейер эмбеддингов, чтобы векторы регламентов и запросов всегда находились в одном пространстве.
+  - Перед поиском `search_runbooks` лениво выравнивает векторы воркспейса (`ensureRunbookEmbeddingsAligned`) и кэширует активную сигнатуру в памяти и Redis (`rag:runbook-embedding-signature:<workspaceId>`). При смене модели или переключении режима чанки автоматически пересчитываются, а при сбое внешнего API или в `demo`-режиме срабатывает безопасный fallback на **zero-cost детерминированные эмбеддинги** (FNV-1a по токенам и триграммам).
 
 Подробная схема модулей и потоков данных описана в [ARCHITECTURE.md](./ARCHITECTURE.md).

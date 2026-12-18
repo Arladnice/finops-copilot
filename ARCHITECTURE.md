@@ -38,23 +38,23 @@ finops-copilot/
 │   │   │   ├── widgets/            # Крупные UI-блоки (KPI-панель, дашборд выручки, AuditLog)
 │   │   │   ├── features/           # Пользовательские сценарии, Copilot SSE, таблица и экспорт
 │   │   │   ├── entities/           # Доменные сущности, API-клиенты, ACL-мапперы
-│   │   │   └── shared/             # UI-примитивы (AnalyticsChart, MarkdownContent), HTTP/SSE-клиенты
+│   │   │   └── shared/             # UI-примитивы (AnalyticsChart, XSS-безопасный MarkdownContent), HTTP/SSE-клиенты
 │   │   ├── tests/e2e/              # Playwright E2E (@smoke, @critical, @regression)
 │   │   ├── playwright.config.ts    # Конфигурация Playwright (локально и в CI)
 │   │   └── vercel.json             # Конфигурация сборки и деплоя на Vercel
 │   └── api/                        # NestJS + Prisma + BullMQ + SSE + Swagger (/api/docs)
-│       ├── prisma/                 # Схема PostgreSQL (pgvector), миграции, seed 52 000+ транзакций
+│       ├── prisma/                 # Схема PostgreSQL (pgvector), миграции, seed 52 000+ транзакций и --reindex-runbooks
 │       └── src/
 │           ├── auth/               # JWT + атомарный Refresh Rotation (Redis GETDEL) + RBAC/Tenant Guards
 │           ├── analytics/          # SQL-агрегации ($queryRaw), аномалии (Median+MAD), кэш Redis
-│           ├── exports/            # BullMQ-воркер асинхронного CSV-экспорта (cursor batching + gzip)
+│           ├── exports/            # BullMQ CSV-экспорт (cursor batching + gzip; RBAC OWNER/ANALYST на все маршруты)
 │           ├── agents/             # AI-оркестратор (tool-calling loop), RRF-инструменты, @Sse()
 │           ├── llm/                # OpenAI-compatible клиент (Gemini thought_signature, fallback, embeddings)
 │           ├── audit/              # Журнал действий (AuditLog) с отказоустойчивой записью
 │           ├── health/             # GET /api/health (статус Postgres/Redis, llmMode/llmModel, 503 при degraded)
 │           ├── prisma/             # PrismaModule / PrismaService (жизненный цикл подключения)
 │           ├── redis/              # RedisModule / RedisService (атомарный incrementWithTtl, getAndDelete, gzip)
-│           └── common/             # env.ts, ZodValidationPipe, глобальный HttpExceptionFilter, X-Request-Id
+│           └── common/             # env.ts, ZodValidationPipe, HttpExceptionFilter, security-headers.ts, X-Request-Id
 ├── packages/
 │   └── shared/                     # Единые Zod-контракты DTO, SSE-событий, экспорта и tool-схем
 ├── deploy/
@@ -77,7 +77,7 @@ finops-copilot/
    - Вместо жёсткой конвейерной схемы используется адаптивный цикл вызовов инструментов с `Zod`-валидацией аргументов:
      - `query_revenue_metrics` — SQL-агрегации выручки, возвратов и ошибок оплаты по периодам и сегментам;
      - `detect_anomalies` — поиск всплесков отказов, возвратов и просадок выручки (Median + MAD);
-     - `search_runbooks` — гибридный RRF-поиск по постмортемам и регламентам (`vec_ranked` по `pgvector` HNSW `LIMIT 20` + `fts_ranked` по `to_tsvector` GIN, объединение через `1.0 / (60 + rank)`). Вектор запроса строится через `LLM_EMBEDDING_MODEL` (в `openai_compatible`) или zero-cost детерминированный эмбеддинг (в `demo` и при fallback);
+     - `search_runbooks` — гибридный RRF-поиск по постмортемам и регламентам (`vec_ranked` по `pgvector` HNSW `LIMIT 20` + `fts_ranked` по `to_tsvector` GIN, объединение через `1.0 / (60 + rank)`). Единый слой эмбеддингов (`embedding.util.ts`) используется как в `prisma/seed.ts` (включая `runbooks:reindex` / `--reindex-runbooks`), так и в рантайме: перед поиском `ensureRunbookEmbeddingsAligned` лениво выравнивает векторы воркспейса с кэшированием сигнатуры в памяти и Redis (`rag:runbook-embedding-signature:<workspaceId>`) и безопасным fallback на zero-cost детерминированные эмбеддинги при сбое внешнего API или в `demo`-режиме;
      - `emit_widget` — валидированный JSON-контракт графика или таблицы с нормализацией серий и числовых данных в `normalizeEmitWidgetArgs`.
    - **Самоисправление инструментов:** ошибка `Zod`-валидации или исполнения инструмента не роняет весь запуск — оркестратор возвращает `{ error: message }` в сообщении `role: "tool"`, позволяя модели исправить параметры на следующей итерации.
    - **Совместимость с Gemini и авто-fallback:** пробрасывается `extra_content.google.thought_signature` в `assistant` и `tool_calls` между шагами. При сбое или таймауте внешнего провайдера (`timeout: 30s, maxRetries: 1`) выполняется автоматический откат на `demo-simulator` (кроме ручной отмены `AbortError`), а в `run.completed` передаются `fallbackUsed` и `providerModel`.
@@ -98,4 +98,8 @@ finops-copilot/
 - **Тестирование и GitHub Actions CI (`.github/workflows/ci.yml`):**
   - Job `quality`: генерация Prisma-клиента, `typecheck`, `lint`, `check:deps`, unit-тесты **Vitest** (`@finops/shared`, `@finops/api`, `@finops/web`) и production-сборка.
   - Job `e2e`: поднимает сервисы `pgvector/pgvector:pg16` и `redis:7-alpine`, применяет миграции и сид, запускает собранные API (`LLM_MODE=demo`) и Web и прогоняет **Playwright E2E** (`@smoke`, `@critical`) с выгрузкой отчёта при сбое.
+- **Безопасность API и UI:**
+  - В `apps/api/src/main.ts` отключён `x-powered-by` и подключён `createSecurityHeadersMiddleware` (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Cross-Origin-Resource-Policy: cross-origin` и `Strict-Transport-Security` при `NODE_ENV=production`).
+  - Эндпоинты экспорта (`POST /exports`, `GET /exports/:jobId`, `GET /exports/:jobId/download`) защищены `@Roles("OWNER", "ANALYST")` — роль `VIEWER` получает `403 Forbidden`.
+  - `MarkdownContent` (`apps/web/src/shared/ui/markdown-content.tsx`) рендерит Markdown полностью нативными React-элементами без `dangerouslySetInnerHTML`: поддерживаются fenced code-блоки (включая незакрытые во время live SSE-стриминга), GFM-таблицы, цитаты, курсив и ссылки с жёсткой валидацией только `http://`/`https://` URL.
 - **Git-хуки (Husky + Commitlint + lint-staged):** Russian Conventional Commits (`<type>(<scope>): <Описание>`), автоматический ESLint и Prettier перед коммитом.
