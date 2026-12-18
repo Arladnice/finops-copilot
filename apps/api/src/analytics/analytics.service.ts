@@ -12,9 +12,12 @@ import { Injectable } from "@nestjs/common";
 import { type Prisma } from "@prisma/client";
 
 import { type DailySegmentBucket, detectAnomaliesFromBuckets } from "./anomaly-detector.util.js";
+import { utcStartOfDaysAgo } from "./date-window.util.js";
 import { buildTransactionsWhereInput } from "./transactions-where.util.js";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { RedisService } from "../redis/redis.service.js";
+
+export { utcStartOfDaysAgo };
 
 interface KpiRawRow {
   gross_volume_cents: bigint;
@@ -47,10 +50,6 @@ const REFERENCE_NOW_CACHE_TTL_SEC = 300;
 
 interface MaxOccurredAtRawRow {
   max_occurred_at: Date | string | null;
-}
-
-export function utcStartOfDaysAgo(days: number, now: Date = new Date()): Date {
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - days, 0, 0, 0, 0));
 }
 
 @Injectable()

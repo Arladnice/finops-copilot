@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AnalyticsService, utcStartOfDaysAgo } from "./analytics.service.js";
+import { buildTransactionsWhereInput } from "./transactions-where.util.js";
 import { type PrismaService } from "../prisma/prisma.service.js";
 import { type RedisService } from "../redis/redis.service.js";
 
@@ -152,5 +153,13 @@ describe("AnalyticsService.getReferenceNow", () => {
 
     expect((queryRaw.mock.calls[1]?.[2] as Date).toISOString()).toBe("2026-11-06T00:00:00.000Z");
     expect((queryRaw.mock.calls[3]?.[2] as Date).toISOString()).toBe("2026-11-13T00:00:00.000Z");
+  });
+
+  it("buildTransactionsWhereInput aligns periodDays to the exact same UTC midnight boundary as KPI", () => {
+    const referenceNow = new Date("2026-11-20T18:45:33.789Z");
+    const where = buildTransactionsWhereInput("ws-1", { periodDays: 14 }, referenceNow);
+
+    expect(where.occurredAt).toEqual({ gte: utcStartOfDaysAgo(14, referenceNow) });
+    expect((where.occurredAt as { gte: Date }).gte.toISOString()).toBe("2026-11-06T00:00:00.000Z");
   });
 });

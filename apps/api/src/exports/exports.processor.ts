@@ -7,9 +7,11 @@ import { EXPORT_CSV_HEADER, formatTransactionCsvRow } from "./csv.util.js";
 import {
   EXPORT_BATCH_SIZE,
   EXPORT_TTL_SECONDS,
+  EXPORT_WORKER_CONCURRENCY,
   EXPORTS_QUEUE_NAME,
   exportCsvKey,
   exportMetaKey,
+  MAX_EXPORT_ROWS,
   type ExportJobPayload,
   type ExportJobResult,
 } from "./exports.constants.js";
@@ -19,7 +21,7 @@ import { AuditService } from "../audit/audit.service.js";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { RedisService } from "../redis/redis.service.js";
 
-@Processor(EXPORTS_QUEUE_NAME)
+@Processor(EXPORTS_QUEUE_NAME, { concurrency: EXPORT_WORKER_CONCURRENCY })
 export class ExportsProcessor extends WorkerHost {
   private readonly logger = new Logger(ExportsProcessor.name);
 
@@ -60,23 +62,36 @@ export class ExportsProcessor extends WorkerHost {
       const where = buildTransactionsWhereInput(workspaceId, filters, referenceNow);
       const total = await this.prisma.transaction.count({ where });
 
+      if (total > MAX_EXPORT_ROWS) {
+        throw new Error(
+          `Export row limit exceeded (${total} rows matched; maximum allowed is ${MAX_EXPORT_ROWS}). Narrow your filters and retry.`,
+        );
+      }
+
       const lines: string[] = [EXPORT_CSV_HEADER];
       let processed = 0;
       let cursorId: string | undefined;
 
       while (true) {
+        const take = Math.min(EXPORT_BATCH_SIZE, MAX_EXPORT_ROWS - processed + 1);
         const batch = await this.prisma.transaction.findMany({
           where,
           include: {
             customer: { select: { name: true, segment: true } },
           },
           orderBy: [{ occurredAt: "desc" }, { id: "asc" }],
-          take: EXPORT_BATCH_SIZE,
+          take,
           ...(cursorId ? { skip: 1, cursor: { id: cursorId } } : {}),
         });
 
         if (batch.length === 0) {
           break;
+        }
+
+        if (processed + batch.length > MAX_EXPORT_ROWS) {
+          throw new Error(
+            `Export row limit exceeded (more than ${MAX_EXPORT_ROWS} rows matched). Narrow your filters and retry.`,
+          );
         }
 
         for (const row of batch) {
@@ -99,7 +114,7 @@ export class ExportsProcessor extends WorkerHost {
         const pct = total > 0 ? Math.min(99, Math.max(10, Math.round((processed / total) * 100))) : 99;
         await job.updateProgress(pct);
 
-        if (batch.length < EXPORT_BATCH_SIZE) {
+        if (batch.length < take) {
           break;
         }
       }

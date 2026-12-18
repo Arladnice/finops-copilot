@@ -1,12 +1,17 @@
 import { type AgentSseEvent } from "@finops/shared";
-import { ForbiddenException, HttpException, HttpStatus, NotFoundException } from "@nestjs/common";
+import { ForbiddenException, HttpException, HttpStatus, type MessageEvent, NotFoundException } from "@nestjs/common";
 import { AgentRunStatus } from "@prisma/client";
-import { ReplaySubject } from "rxjs";
-import { describe, expect, it, vi } from "vitest";
+import { ReplaySubject, firstValueFrom, toArray } from "rxjs";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { type ZodError, z } from "zod";
 
 import { type AgentsToolsService } from "./agents-tools.service.js";
-import { AgentsService } from "./agents.service.js";
+import {
+  AgentsService,
+  SSE_DELTA_CHUNK_SIZE,
+  SSE_HEARTBEAT_INTERVAL_MS,
+  SSE_REPLAY_BUFFER_SIZE,
+} from "./agents.service.js";
 import { type AuditService } from "../audit/audit.service.js";
 import { type LlmService } from "../llm/llm.service.js";
 import { type LlmChatMessage } from "../llm/llm.types.js";
@@ -60,6 +65,10 @@ function createAgentsServiceHarness() {
 }
 
 describe("AgentsService", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("feeds tool validation errors back to LLM as role:tool so the run self-corrects and emits fallbackUsed", async () => {
     const { service, prisma, llmService, toolsService } = createAgentsServiceHarness();
 
@@ -231,5 +240,193 @@ describe("AgentsService", () => {
       expect(error).toBeInstanceOf(HttpException);
       expect((error as HttpException).getStatus()).toBe(HttpStatus.TOO_MANY_REQUESTS);
     }
+  });
+
+  it("preserves early trace events for late subscribers on long summaries via expanded ReplaySubject and 160-char chunks", async () => {
+    vi.useFakeTimers();
+    const { service, llmService, toolsService } = createAgentsServiceHarness();
+
+    const longSummary = "А".repeat(12_000);
+    llmService.runCompletionStep
+      .mockResolvedValueOnce({
+        text: "",
+        toolCalls: [
+          {
+            id: "tc-w",
+            name: "emit_widget",
+            argumentsJson: JSON.stringify({
+              kind: "chart",
+              title: "Отказы",
+              chartType: "bar",
+              series: [{ label: "ENTERPRISE", value: 42 }],
+            }),
+          },
+        ],
+        totalTokens: 50,
+      })
+      .mockResolvedValueOnce({
+        text: longSummary,
+        toolCalls: [],
+        totalTokens: 120,
+      });
+
+    toolsService.executeTool.mockResolvedValueOnce({
+      tool: "emit_widget",
+      validatedInput: {},
+      output: { ok: true },
+      widget: {
+        kind: "chart",
+        title: "Отказы",
+        chartType: "bar",
+        series: [{ label: "ENTERPRISE", value: 42 }],
+      },
+    });
+
+    const subject = new ReplaySubject<AgentSseEvent>(SSE_REPLAY_BUFFER_SIZE);
+    const abortController = new AbortController();
+    const internal = service as unknown as {
+      executeRunPipeline: (
+        runId: string,
+        workspaceId: string,
+        userId: string,
+        prompt: string,
+        subj: ReplaySubject<AgentSseEvent>,
+        ac: AbortController,
+      ) => Promise<void>;
+    };
+
+    const pipelinePromise = internal.executeRunPipeline(
+      "run-long",
+      "ws-1",
+      "user-1",
+      "Длинный отчёт",
+      subject,
+      abortController,
+    );
+    await vi.runAllTimersAsync();
+    await pipelinePromise;
+
+    // Late subscriber connects after completion and must still see initial trace events + full summary
+    const replayed = await firstValueFrom(subject.asObservable().pipe(toArray()));
+    const deltaEvents = replayed.filter(
+      (e): e is Extract<AgentSseEvent, { type: "message.delta" }> => e.type === "message.delta",
+    );
+
+    expect(replayed.some((e) => e.type === "step.started")).toBe(true);
+    expect(replayed.some((e) => e.type === "tool.called")).toBe(true);
+    expect(replayed.some((e) => e.type === "artifact.created")).toBe(true);
+    expect(replayed.some((e) => e.type === "run.completed")).toBe(true);
+    expect(deltaEvents.length).toBe(Math.ceil(longSummary.length / SSE_DELTA_CHUNK_SIZE));
+    expect(deltaEvents.map((e) => e.delta).join("")).toBe(longSummary);
+  });
+
+  it("emits periodic SSE heartbeat events on active streams and stops cleanly when the run completes", async () => {
+    vi.useFakeTimers();
+    const { service, prisma } = createAgentsServiceHarness();
+
+    const activeSubject = new ReplaySubject<AgentSseEvent>(SSE_REPLAY_BUFFER_SIZE);
+    const activeAbort = new AbortController();
+    const internal = service as unknown as {
+      activeRuns: Map<string, { subject: ReplaySubject<AgentSseEvent>; abortController: AbortController }>;
+    };
+    internal.activeRuns.set("run-hb", { subject: activeSubject, abortController: activeAbort });
+
+    prisma.agentRun.findUnique.mockResolvedValueOnce({
+      id: "run-hb",
+      workspaceId: "ws-1",
+      userId: "user-1",
+      prompt: "test",
+      status: AgentRunStatus.RUNNING,
+      totalTokens: 0,
+      durationMs: 0,
+      summary: null,
+      createdAt: new Date(),
+      finishedAt: null,
+      steps: [],
+    });
+
+    const stream$ = await service.streamRun("run-hb", "ws-1");
+    const received: MessageEvent[] = [];
+    let completed = false;
+    const sub = stream$.subscribe({
+      next: (event) => received.push(event),
+      complete: () => {
+        completed = true;
+      },
+    });
+
+    activeSubject.next({ type: "step.started", runId: "run-hb", stepIndex: 0, title: "Step 1" });
+    await vi.advanceTimersByTimeAsync(SSE_HEARTBEAT_INTERVAL_MS * 2);
+
+    const heartbeats = received.filter((e) => e.type === "heartbeat");
+    expect(heartbeats).toHaveLength(2);
+    expect(heartbeats[0]).toEqual({ type: "heartbeat", data: "" });
+    expect(completed).toBe(false);
+
+    activeSubject.next({ type: "run.completed", runId: "run-hb", totalTokens: 10, durationMs: 100 });
+    activeSubject.complete();
+
+    expect(completed).toBe(true);
+
+    // No further heartbeats after completion
+    await vi.advanceTimersByTimeAsync(SSE_HEARTBEAT_INTERVAL_MS * 2);
+    expect(received.filter((e) => e.type === "heartbeat")).toHaveLength(2);
+    sub.unsubscribe();
+  });
+
+  it("marks orphaned RUNNING/QUEUED runs as FAILED and emits a terminal run.failed event on streamRun", async () => {
+    const { service, prisma } = createAgentsServiceHarness();
+    const createdAt = new Date("2026-12-18T10:00:00.000Z");
+
+    prisma.agentRun.findUnique.mockResolvedValueOnce({
+      id: "run-orphan",
+      workspaceId: "ws-1",
+      userId: "user-1",
+      prompt: "Найди причины отказов",
+      status: AgentRunStatus.RUNNING,
+      totalTokens: 0,
+      durationMs: 0,
+      summary: null,
+      createdAt,
+      finishedAt: null,
+      steps: [
+        {
+          id: "step-1",
+          runId: "run-orphan",
+          stepIndex: 0,
+          toolName: "detect_anomalies",
+          inputJson: { lookbackDays: 14 },
+          outputJson: { anomalies: [] },
+          durationMs: 120,
+          createdAt,
+        },
+      ],
+    });
+
+    const stream$ = await service.streamRun("run-orphan", "ws-1");
+    const events = await firstValueFrom(stream$.pipe(toArray()));
+
+    const updateManyCall = prisma.agentRun.updateMany.mock.calls[0]?.[0] as
+      | {
+          where: { id: string; status: { in: AgentRunStatus[] } };
+          data: { status: AgentRunStatus; finishedAt: Date; summary: string };
+        }
+      | undefined;
+    expect(updateManyCall?.where).toEqual({
+      id: "run-orphan",
+      status: { in: [AgentRunStatus.RUNNING, AgentRunStatus.QUEUED] },
+    });
+    expect(updateManyCall?.data.status).toBe(AgentRunStatus.FAILED);
+    expect(updateManyCall?.data.finishedAt).toBeInstanceOf(Date);
+    expect(updateManyCall?.data.summary.length).toBeGreaterThan(0);
+
+    expect(events.some((e) => e.type === "step.started")).toBe(true);
+    expect(events.some((e) => e.type === "tool.finished")).toBe(true);
+    const terminal = events[events.length - 1];
+    expect(terminal?.type).toBe("run.failed");
+    expect(terminal?.data).toMatchObject({
+      type: "run.failed",
+      runId: "run-orphan",
+    });
   });
 });

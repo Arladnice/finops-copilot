@@ -1,5 +1,7 @@
 import { type CustomerSegment, type Prisma, type TransactionStatus } from "@prisma/client";
 
+import { utcStartOfDaysAgo } from "./date-window.util.js";
+
 export interface TransactionFilterInput {
   status?: TransactionStatus;
   segment?: CustomerSegment;
@@ -23,7 +25,7 @@ export function buildTransactionsWhereInput(
   }
 
   if (filters.periodDays) {
-    where.occurredAt = { gte: new Date(now.getTime() - filters.periodDays * 86_400_000) };
+    where.occurredAt = { gte: utcStartOfDaysAgo(filters.periodDays, now) };
   }
 
   if (filters.search && filters.search.trim().length > 0) {

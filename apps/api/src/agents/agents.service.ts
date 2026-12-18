@@ -20,7 +20,7 @@ import {
   type OnModuleInit,
 } from "@nestjs/common";
 import { AgentRunStatus, type Prisma } from "@prisma/client";
-import { ReplaySubject, from, map, type Observable } from "rxjs";
+import { Observable, ReplaySubject, from, interval, map, merge, takeUntil } from "rxjs";
 import { ZodError } from "zod";
 
 import { AGENT_OPENAI_TOOLS, AGENT_SYSTEM_PROMPT } from "./agent-tools.definitions.js";
@@ -41,6 +41,10 @@ interface ActiveRunEntry {
 const MAX_AGENT_STEPS = 6;
 const STREAM_RETAIN_MS = 5 * 60 * 1000;
 const STALE_RUNNING_THRESHOLD_MS = 10 * 60 * 1000;
+export const SSE_REPLAY_BUFFER_SIZE = 1_000;
+export const SSE_DELTA_CHUNK_SIZE = 160;
+export const SSE_HEARTBEAT_INTERVAL_MS = 15_000;
+const ORPHANED_RUN_SUMMARY = "Запуск прерван из-за перезапуска сервера или превышения времени ожидания.";
 
 @Injectable()
 export class AgentsService implements OnModuleInit, OnModuleDestroy {
@@ -65,7 +69,7 @@ export class AgentsService implements OnModuleInit, OnModuleDestroy {
         },
         data: {
           status: AgentRunStatus.FAILED,
-          summary: "Запуск прерван из-за перезапуска сервера или превышения времени ожидания.",
+          summary: ORPHANED_RUN_SUMMARY,
           finishedAt: new Date(),
         },
       });
@@ -117,7 +121,7 @@ export class AgentsService implements OnModuleInit, OnModuleDestroy {
       metaJson: { runId: run.id, promptPreview: prompt.slice(0, 120) },
     });
 
-    const subject = new ReplaySubject<AgentSseEvent>(200);
+    const subject = new ReplaySubject<AgentSseEvent>(SSE_REPLAY_BUFFER_SIZE);
     const abortController = new AbortController();
     this.activeRuns.set(run.id, { subject, abortController });
 
@@ -255,21 +259,78 @@ export class AgentsService implements OnModuleInit, OnModuleDestroy {
 
     const active = this.activeRuns.get(runId);
     if (active) {
-      return active.subject.asObservable().pipe(
-        map((event): MessageEvent => ({
-          type: event.type,
-          data: event,
-        })),
-      );
+      return this.createActiveRunStream(active.subject);
     }
 
-    const replayEvents = this.buildHistoricalSseEvents(run);
+    let effectiveRun = run;
+    if (run.status === AgentRunStatus.RUNNING || run.status === AgentRunStatus.QUEUED) {
+      const finishedAt = new Date();
+      const failureSummary = run.summary ?? ORPHANED_RUN_SUMMARY;
+      try {
+        await this.prisma.agentRun.updateMany({
+          where: {
+            id: run.id,
+            status: { in: [AgentRunStatus.RUNNING, AgentRunStatus.QUEUED] },
+          },
+          data: {
+            status: AgentRunStatus.FAILED,
+            summary: failureSummary,
+            finishedAt,
+          },
+        });
+        this.logger.warn(`Marked orphaned ${run.status} agent run ${run.id} as FAILED on stream reconnect.`);
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        this.logger.warn(`Failed to mark orphaned agent run ${run.id} as FAILED: ${reason}`);
+      }
+      effectiveRun = {
+        ...run,
+        status: AgentRunStatus.FAILED,
+        summary: failureSummary,
+        finishedAt,
+      };
+    }
+
+    const replayEvents = this.buildHistoricalSseEvents(effectiveRun);
     return from(replayEvents).pipe(
       map((event): MessageEvent => ({
         type: event.type,
         data: event,
       })),
     );
+  }
+
+  private createActiveRunStream(subject: ReplaySubject<AgentSseEvent>): Observable<MessageEvent> {
+    const events$ = subject.asObservable().pipe(
+      map((event): MessageEvent => ({
+        type: event.type,
+        data: event,
+      })),
+    );
+
+    const completion$ = new Observable<void>((subscriber) => {
+      const subscription = subject.subscribe({
+        error: () => {
+          subscriber.next();
+          subscriber.complete();
+        },
+        complete: () => {
+          subscriber.next();
+          subscriber.complete();
+        },
+      });
+      return () => subscription.unsubscribe();
+    });
+
+    const heartbeat$ = interval(SSE_HEARTBEAT_INTERVAL_MS).pipe(
+      takeUntil(completion$),
+      map((): MessageEvent => ({
+        type: "heartbeat",
+        data: "",
+      })),
+    );
+
+    return merge(events$, heartbeat$);
   }
 
   private async executeRunPipeline(
@@ -508,7 +569,7 @@ export class AgentsService implements OnModuleInit, OnModuleDestroy {
     subject: ReplaySubject<AgentSseEvent>,
     signal: AbortSignal,
   ): Promise<void> {
-    const chunkSize = 48;
+    const chunkSize = SSE_DELTA_CHUNK_SIZE;
     for (let i = 0; i < text.length; i += chunkSize) {
       this.throwIfAborted(signal);
       subject.next({

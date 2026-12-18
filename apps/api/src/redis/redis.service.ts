@@ -1,4 +1,5 @@
-import { gunzipSync, gzipSync } from "node:zlib";
+import { promisify } from "node:util";
+import { gunzip, gzip } from "node:zlib";
 
 import { Injectable, Logger, type OnModuleDestroy } from "@nestjs/common";
 import { Redis } from "ioredis";
@@ -6,6 +7,9 @@ import { Redis } from "ioredis";
 import { getApiEnv } from "../common/env.js";
 
 export const GZIP_STRING_PREFIX = "gz:";
+
+const gzipAsync = promisify(gzip);
+const gunzipAsync = promisify(gunzip);
 
 const INCR_WITH_TTL_LUA = `
 local current = redis.call("INCR", KEYS[1])
@@ -15,17 +19,18 @@ end
 return current
 `;
 
-export function encodeGzippedString(value: string): string {
-  const compressed = gzipSync(Buffer.from(value, "utf-8"));
+export async function encodeGzippedString(value: string): Promise<string> {
+  const compressed = await gzipAsync(Buffer.from(value, "utf-8"));
   return `${GZIP_STRING_PREFIX}${compressed.toString("base64")}`;
 }
 
-export function decodeGzippedString(stored: string): string {
+export async function decodeGzippedString(stored: string): Promise<string> {
   if (!stored.startsWith(GZIP_STRING_PREFIX)) {
     return stored;
   }
   const payload = Buffer.from(stored.slice(GZIP_STRING_PREFIX.length), "base64");
-  return gunzipSync(payload).toString("utf-8");
+  const decompressed = await gunzipAsync(payload);
+  return decompressed.toString("utf-8");
 }
 
 @Injectable()
@@ -92,7 +97,8 @@ export class RedisService implements OnModuleDestroy {
   }
 
   async setGzippedString(key: string, value: string, ttlSeconds: number): Promise<void> {
-    await this.client.set(key, encodeGzippedString(value), "EX", ttlSeconds);
+    const encoded = await encodeGzippedString(value);
+    await this.client.set(key, encoded, "EX", ttlSeconds);
   }
 
   async getGzippedString(key: string): Promise<string | null> {

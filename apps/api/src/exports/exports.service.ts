@@ -2,14 +2,17 @@ import { randomUUID } from "node:crypto";
 
 import { type CreateExportRequest, type ExportJobDto } from "@finops/shared";
 import { InjectQueue } from "@nestjs/bullmq";
-import { Injectable, NotFoundException } from "@nestjs/common";
+import { HttpException, HttpStatus, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { type Queue } from "bullmq";
 
 import {
+  EXPORT_RATE_LIMIT_MAX,
+  EXPORT_RATE_LIMIT_WINDOW_SECONDS,
   EXPORT_TTL_SECONDS,
   EXPORTS_QUEUE_NAME,
   exportCsvKey,
   exportMetaKey,
+  exportRateLimitKey,
   type ExportJobPayload,
   type ExportJobResult,
 } from "./exports.constants.js";
@@ -18,6 +21,8 @@ import { RedisService } from "../redis/redis.service.js";
 
 @Injectable()
 export class ExportsService {
+  private readonly logger = new Logger(ExportsService.name);
+
   constructor(
     @InjectQueue(EXPORTS_QUEUE_NAME) private readonly exportsQueue: Queue<ExportJobPayload, ExportJobResult>,
     private readonly redis: RedisService,
@@ -25,6 +30,8 @@ export class ExportsService {
   ) {}
 
   async enqueueExport(workspaceId: string, userId: string, filters: CreateExportRequest): Promise<ExportJobDto> {
+    await this.enforceExportRateLimit(workspaceId);
+
     const jobId = randomUUID();
     const initialMeta: ExportJobDto = {
       jobId,
@@ -100,5 +107,26 @@ export class ExportsService {
     }
 
     return { filename: status.filename, csv };
+  }
+
+  private async enforceExportRateLimit(workspaceId: string): Promise<void> {
+    try {
+      const count = await this.redis.incrementWithTtl(
+        exportRateLimitKey(workspaceId),
+        EXPORT_RATE_LIMIT_WINDOW_SECONDS,
+      );
+      if (count > EXPORT_RATE_LIMIT_MAX) {
+        throw new HttpException(
+          `Export rate limit exceeded (max ${EXPORT_RATE_LIMIT_MAX} requests per 5 minutes)`,
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+    } catch (error) {
+      if (error instanceof HttpException) {
+        throw error;
+      }
+      const reason = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`Export rate limit check failed for workspace ${workspaceId} (${reason}); failing open.`);
+    }
   }
 }

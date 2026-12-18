@@ -10,6 +10,7 @@ import {
 import { BadRequestException, Injectable, Logger, Optional } from "@nestjs/common";
 
 import { AnalyticsService } from "../analytics/analytics.service.js";
+import { utcStartOfDaysAgo } from "../analytics/date-window.util.js";
 import {
   buildDeterministicEmbedding,
   formatRunbookChunkForEmbedding,
@@ -162,7 +163,7 @@ export class AgentsToolsService {
     input: { periodDays: number; segment?: string; groupBy: "day" | "segment" | "status" },
   ): Promise<Record<string, unknown>> {
     const referenceNow = await this.analyticsService.getReferenceNow(workspaceId);
-    const sinceDate = new Date(referenceNow.getTime() - input.periodDays * 86_400_000);
+    const sinceDate = utcStartOfDaysAgo(input.periodDays, referenceNow);
     const segmentFilter = input.segment ?? null;
 
     const rows = await this.prisma.$queryRaw<RevenueGroupRawRow[]>`

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { AgentsToolsService, normalizeEmitWidgetArgs, runbookEmbeddingSignatureKey } from "./agents-tools.service.js";
 import { type AnalyticsService } from "../analytics/analytics.service.js";
+import { utcStartOfDaysAgo } from "../analytics/date-window.util.js";
 import {
   buildDeterministicEmbedding,
   DETERMINISTIC_EMBEDDING_SIGNATURE,
@@ -125,7 +126,7 @@ function createSearchHarness(options: SearchHarnessOptions = {}) {
     redis as unknown as RedisService,
   );
 
-  return { service, prisma, llmService, redis, signature };
+  return { service, prisma, analyticsService, llmService, redis, signature };
 }
 
 const SAMPLE_CHUNKS = [
@@ -355,5 +356,42 @@ describe("AgentsToolsService search_runbooks embedding alignment", () => {
     expect(r2.output.matches).toHaveLength(1);
     expect(llmService.generateEmbeddings).toHaveBeenCalledTimes(1);
     expect(prisma.$executeRaw).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("AgentsToolsService query_revenue_metrics date window", () => {
+  it("uses utcStartOfDaysAgo(periodDays, referenceNow) in parity with AnalyticsService KPI and transactions", async () => {
+    const { service, prisma, analyticsService } = createSearchHarness();
+    const referenceNow = new Date("2026-12-15T19:45:12.000Z");
+    analyticsService.getReferenceNow.mockResolvedValueOnce(referenceNow);
+    prisma.$queryRaw.mockResolvedValueOnce([
+      {
+        group_key: "ENTERPRISE",
+        paid_cents: 250_000n,
+        failed_count: 4n,
+        refunded_count: 1n,
+        total_count: 20n,
+      },
+    ]);
+
+    const result = await service.executeTool("ws-1", "query_revenue_metrics", {
+      periodDays: 14,
+      groupBy: "segment",
+    });
+
+    expect(analyticsService.getReferenceNow).toHaveBeenCalledWith("ws-1");
+    const queryArgs = prisma.$queryRaw.mock.calls[0] as unknown[];
+    const expectedSinceDate = utcStartOfDaysAgo(14, referenceNow);
+    expect(expectedSinceDate.toISOString()).toBe("2026-12-01T00:00:00.000Z");
+    expect(queryArgs).toContainEqual(expectedSinceDate);
+    expect(result.output.rows).toEqual([
+      {
+        key: "ENTERPRISE",
+        paidCents: 250_000,
+        failedCount: 4,
+        refundedCount: 1,
+        totalCount: 20,
+      },
+    ]);
   });
 });
