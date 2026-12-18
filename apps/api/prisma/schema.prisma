@@ -104,6 +104,7 @@ model Transaction {
 
   @@index([workspaceId, occurredAt(sort: Desc)])
   @@index([workspaceId, status, occurredAt(sort: Desc)])
+  @@index([workspaceId, amountCents(sort: Desc)])
   @@index([customerId, occurredAt(sort: Desc)])
 }
 
