@@ -8,6 +8,36 @@ export interface StreamSseOptions<TEvent> {
   onEvent: (event: TEvent) => void;
 }
 
+function dispatchSseFrame<TEvent>(
+  frame: string,
+  parseEvent: (raw: unknown) => TEvent | null,
+  onEvent: (event: TEvent) => void,
+): void {
+  const dataLines = frame
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith("data:"))
+    .map((line) => line.slice(5).trimStart());
+
+  if (dataLines.length === 0) {
+    return;
+  }
+
+  const payloadRaw = dataLines.join("\n").trim();
+  if (!payloadRaw) {
+    return;
+  }
+
+  try {
+    const json: unknown = JSON.parse(payloadRaw);
+    const parsed = parseEvent(json);
+    if (parsed) {
+      onEvent(parsed);
+    }
+  } catch {
+    // Ignore non-JSON heartbeat comments/frames
+  }
+}
+
 export async function streamSseEvents<TEvent>(options: StreamSseOptions<TEvent>): Promise<void> {
   const { apiUrl } = getClientEnv();
   const normalizedPath = options.path.startsWith("/") ? options.path : `/${options.path}`;
@@ -27,7 +57,7 @@ export async function streamSseEvents<TEvent>(options: StreamSseOptions<TEvent>)
   let response = await connect(token);
 
   if (response.status === 401) {
-    token = await forceRefreshAccessToken();
+    token = await forceRefreshAccessToken(token ?? undefined);
     if (token) {
       response = await connect(token);
     }
@@ -49,6 +79,13 @@ export async function streamSseEvents<TEvent>(options: StreamSseOptions<TEvent>)
     while (true) {
       const { value, done: isDone } = await reader.read();
       if (isDone) {
+        buffer += decoder.decode();
+        if (buffer.trim().length > 0) {
+          const trailingFrames = buffer.split(/\r?\n\r?\n/);
+          for (const frame of trailingFrames) {
+            dispatchSseFrame(frame, options.parseEvent, options.onEvent);
+          }
+        }
         break;
       }
 
@@ -57,25 +94,7 @@ export async function streamSseEvents<TEvent>(options: StreamSseOptions<TEvent>)
       buffer = frames.pop() ?? "";
 
       for (const frame of frames) {
-        const dataLines = frame
-          .split(/\r?\n/)
-          .filter((line) => line.startsWith("data:"))
-          .map((line) => line.slice(5).trimStart());
-
-        if (dataLines.length === 0) {
-          continue;
-        }
-
-        const payloadRaw = dataLines.join("\n");
-        try {
-          const json: unknown = JSON.parse(payloadRaw);
-          const parsed = options.parseEvent(json);
-          if (parsed) {
-            options.onEvent(parsed);
-          }
-        } catch {
-          // Ignore non-JSON heartbeat comments/frames
-        }
+        dispatchSseFrame(frame, options.parseEvent, options.onEvent);
       }
     }
   } finally {

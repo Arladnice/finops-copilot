@@ -5,9 +5,21 @@ import type { AgentRunDto } from "@finops/shared";
 
 import { CopilotWorkspace, type CopilotWorkspaceProps } from "./copilot-workspace";
 
-const mockSession = {
+const OWNER_USER_ID = "33333333-3333-4333-8333-333333333333";
+const ANALYST_USER_ID = "55555555-5555-4555-8555-555555555555";
+
+interface MockSessionState {
+  canRunCopilot: boolean;
+  role: "OWNER" | "ANALYST" | "VIEWER";
+  user: { id: string } | null;
+  activeMembership: { role: "OWNER" | "ANALYST" | "VIEWER" } | null;
+}
+
+const mockSession: MockSessionState = {
   canRunCopilot: true,
-  role: "OWNER" as "OWNER" | "ANALYST" | "VIEWER",
+  role: "OWNER",
+  user: { id: OWNER_USER_ID },
+  activeMembership: { role: "OWNER" },
 };
 
 vi.mock("@entities/session/model/useSession", () => ({
@@ -18,7 +30,7 @@ const SAMPLE_RUNS: AgentRunDto[] = [
   {
     id: "11111111-1111-4111-8111-111111111111",
     workspaceId: "22222222-2222-4222-8222-222222222222",
-    userId: "33333333-3333-4333-8333-333333333333",
+    userId: OWNER_USER_ID,
     prompt: "Почему выросли отказы в Enterprise?",
     status: "COMPLETED",
     totalTokens: 1240,
@@ -30,7 +42,7 @@ const SAMPLE_RUNS: AgentRunDto[] = [
   {
     id: "44444444-4444-4444-8444-444444444444",
     workspaceId: "22222222-2222-4222-8222-222222222222",
-    userId: "33333333-3333-4333-8333-333333333333",
+    userId: ANALYST_USER_ID,
     prompt: "Проверь возвраты Pro Monthly",
     status: "FAILED",
     totalTokens: 0,
@@ -83,9 +95,11 @@ function createProps(overrides: Partial<CopilotWorkspaceProps> = {}): CopilotWor
 }
 
 describe("CopilotWorkspace", () => {
-  it("renders markdown report, fallback badge, expandable steps, and history controls", async () => {
+  it("renders markdown report, fallback badge, expandable steps, and history controls for OWNER", async () => {
     mockSession.canRunCopilot = true;
     mockSession.role = "OWNER";
+    mockSession.user = { id: OWNER_USER_ID };
+    mockSession.activeMembership = { role: "OWNER" };
 
     const props = createProps();
     render(<CopilotWorkspace {...props} />);
@@ -109,6 +123,7 @@ describe("CopilotWorkspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "Показать ещё" }));
     expect(props.onLoadMoreRuns).toHaveBeenCalledTimes(1);
 
+    // OWNER can delete both own and other users' runs
     const deleteButtons = screen.getAllByRole("button", { name: "Удалить запуск" });
     expect(deleteButtons).toHaveLength(2);
     fireEvent.click(deleteButtons[0]!);
@@ -117,20 +132,33 @@ describe("CopilotWorkspace", () => {
     });
   });
 
-  it("submits prompt on Ctrl+Enter and hides delete buttons for VIEWER", () => {
+  it("submits prompt on Ctrl+Enter, restricts ANALYST deletion to own runs, and hides delete buttons for VIEWER", async () => {
     mockSession.canRunCopilot = true;
     mockSession.role = "ANALYST";
+    mockSession.user = { id: ANALYST_USER_ID };
+    mockSession.activeMembership = { role: "ANALYST" };
 
     const onStartRun = vi.fn().mockResolvedValue(undefined);
-    const { rerender } = render(<CopilotWorkspace {...createProps({ onStartRun })} />);
+    const onDeleteRun = vi.fn().mockResolvedValue(undefined);
+    const { rerender } = render(<CopilotWorkspace {...createProps({ onStartRun, onDeleteRun })} />);
 
     const textarea = screen.getByLabelText("Запрос к AI Copilot");
     fireEvent.keyDown(textarea, { key: "Enter", ctrlKey: true });
     expect(onStartRun).toHaveBeenCalledWith("Почему выросли отказы в Enterprise?");
 
+    // ANALYST sees delete button ONLY for their own run (SAMPLE_RUNS[1]), not OWNER's run (SAMPLE_RUNS[0])
+    const analystDeleteButtons = screen.getAllByRole("button", { name: "Удалить запуск" });
+    expect(analystDeleteButtons).toHaveLength(1);
+    fireEvent.click(analystDeleteButtons[0]!);
+    await waitFor(() => {
+      expect(onDeleteRun).toHaveBeenCalledWith(SAMPLE_RUNS[1]!.id);
+    });
+
     mockSession.canRunCopilot = false;
     mockSession.role = "VIEWER";
-    rerender(<CopilotWorkspace {...createProps({ onStartRun })} />);
+    mockSession.user = { id: ANALYST_USER_ID };
+    mockSession.activeMembership = { role: "VIEWER" };
+    rerender(<CopilotWorkspace {...createProps({ onStartRun, onDeleteRun })} />);
     expect(screen.queryByRole("button", { name: "Удалить запуск" })).not.toBeInTheDocument();
   });
 });

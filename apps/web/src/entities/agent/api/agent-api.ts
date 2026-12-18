@@ -11,10 +11,15 @@ import {
 import { apiFetch } from "@shared/api/http-client";
 import { streamSseEvents } from "@shared/api/sse-client";
 
-export async function createAgentRun(workspaceId: string, prompt: string): Promise<CreateAgentRunResponse> {
+export async function createAgentRun(
+  workspaceId: string,
+  prompt: string,
+  signal?: AbortSignal,
+): Promise<CreateAgentRunResponse> {
   return apiFetch(`/workspaces/${workspaceId}/runs`, {
     method: "POST",
     body: { prompt },
+    signal,
     schema: createAgentRunResponseSchema,
   });
 }

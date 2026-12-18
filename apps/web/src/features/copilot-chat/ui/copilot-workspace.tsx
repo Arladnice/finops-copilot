@@ -198,6 +198,8 @@ interface CopilotRunHistoryProps {
   hasMoreRuns: boolean;
   isLoadingMoreRuns: boolean;
   canRunCopilot: boolean;
+  currentRole: string | null;
+  currentUserId: string | null;
   onSelectRun: (runId: string) => Promise<void>;
   onLoadMoreRuns?: () => Promise<void>;
   onDeleteRun?: (runId: string) => Promise<void>;
@@ -210,6 +212,8 @@ function CopilotRunHistory({
   hasMoreRuns,
   isLoadingMoreRuns,
   canRunCopilot,
+  currentRole,
+  currentUserId,
   onSelectRun,
   onLoadMoreRuns,
   onDeleteRun,
@@ -275,7 +279,9 @@ function CopilotRunHistory({
                 </div>
               </button>
 
-              {canRunCopilot && onDeleteRun ? (
+              {canRunCopilot &&
+              onDeleteRun &&
+              (currentRole === "OWNER" || (Boolean(currentUserId) && run.userId === currentUserId)) ? (
                 <button
                   type="button"
                   disabled={isDeleting}
@@ -364,7 +370,9 @@ export function CopilotWorkspace({
   onLoadMoreRuns,
   onDeleteRun,
 }: CopilotWorkspaceProps) {
-  const { canRunCopilot, role } = useSession();
+  const { canRunCopilot, role, activeMembership, user } = useSession();
+  const effectiveRole = activeMembership?.role ?? role ?? null;
+  const currentUserId = user?.id ?? null;
   const [isCopied, setIsCopied] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -591,6 +599,8 @@ export function CopilotWorkspace({
         hasMoreRuns={hasMoreRuns}
         isLoadingMoreRuns={isLoadingMoreRuns}
         canRunCopilot={canRunCopilot}
+        currentRole={effectiveRole}
+        currentUserId={currentUserId}
         onSelectRun={onSelectRun}
         onLoadMoreRuns={onLoadMoreRuns}
         onDeleteRun={onDeleteRun}
