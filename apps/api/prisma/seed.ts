@@ -6,10 +6,15 @@ import { CustomerSegment, PrismaClient, TransactionStatus, WorkspaceRole } from 
 import dotenv from "dotenv";
 
 import { hashPassword } from "../src/auth/password.util.js";
-import { buildDeterministicEmbedding, toPgVectorLiteral } from "../src/llm/embedding.util.js";
+import {
+  formatRunbookChunkForEmbedding,
+  generateConfiguredEmbeddings,
+  resolveEmbeddingConfig,
+  toPgVectorLiteral,
+} from "../src/llm/embedding.util.js";
 
 const rootEnvPath = resolve(process.cwd(), "../../.env");
-if (!process.env.DATABASE_URL && existsSync(rootEnvPath)) {
+if (existsSync(rootEnvPath)) {
   dotenv.config({ path: rootEnvPath });
 }
 
@@ -82,6 +87,8 @@ const RUNBOOKS: Array<{ title: string; content: string }> = [
 
 async function main() {
   const forceReseed = process.argv.includes("--force");
+  const reindexRunbooksOnly = process.argv.includes("--reindex-runbooks");
+  const embeddingConfig = resolveEmbeddingConfig(process.env);
   console.info("[seed] Starting FinOps Copilot database seed...");
 
   const workspace = await prisma.workspace.upsert({
@@ -93,6 +100,41 @@ async function main() {
       dailyAiQuota: 50,
     },
   });
+
+  if (reindexRunbooksOnly) {
+    const existingChunks = await prisma.runbookChunk.findMany({
+      where: { workspaceId: workspace.id },
+      select: { id: true, title: true, content: true },
+      orderBy: { createdAt: "asc" },
+    });
+    if (existingChunks.length === 0) {
+      console.info(`[seed] Workspace "${workspace.slug}" has no RunbookChunk rows to reindex.`);
+      return;
+    }
+
+    const texts = existingChunks.map((chunk) => formatRunbookChunkForEmbedding(chunk.title, chunk.content));
+    const embeddingResult = await generateConfiguredEmbeddings(texts, {
+      config: embeddingConfig,
+      onWarn: (message) => console.warn(`[seed] ${message}`),
+    });
+
+    for (let i = 0; i < existingChunks.length; i += 1) {
+      const chunk = existingChunks[i];
+      const vec = embeddingResult.vectors[i];
+      if (!chunk || !vec) continue;
+      const vecLiteral = toPgVectorLiteral(vec);
+      await prisma.$executeRaw`
+        UPDATE "RunbookChunk"
+        SET embedding = ${vecLiteral}::vector
+        WHERE id = ${chunk.id} AND "workspaceId" = ${workspace.id}
+      `;
+    }
+
+    console.info(
+      `[seed] Reindexed ${existingChunks.length} RunbookChunk vector(s) for "${workspace.slug}" using ${embeddingResult.signature}.`,
+    );
+    return;
+  }
 
   const passwordHash = await hashPassword(DEMO_PASSWORD);
 
@@ -311,9 +353,18 @@ async function main() {
     }
   }
 
-  console.info(`[seed] Seeding ${RUNBOOKS.length} RunbookChunk vectors into pgvector...`);
-  for (const rb of RUNBOOKS) {
-    const vec = buildDeterministicEmbedding(`${rb.title} ${rb.content}`);
+  const runbookTexts = RUNBOOKS.map((rb) => formatRunbookChunkForEmbedding(rb.title, rb.content));
+  const runbookEmbeddings = await generateConfiguredEmbeddings(runbookTexts, {
+    config: embeddingConfig,
+    onWarn: (message) => console.warn(`[seed] ${message}`),
+  });
+  console.info(
+    `[seed] Seeding ${RUNBOOKS.length} RunbookChunk vectors into pgvector (${runbookEmbeddings.signature})...`,
+  );
+  for (let i = 0; i < RUNBOOKS.length; i += 1) {
+    const rb = RUNBOOKS[i];
+    const vec = runbookEmbeddings.vectors[i];
+    if (!rb || !vec) continue;
     const vecLiteral = toPgVectorLiteral(vec);
     await prisma.$executeRaw`
       INSERT INTO "RunbookChunk" ("id", "workspaceId", "title", "content", "embedding", "createdAt")
@@ -330,6 +381,7 @@ async function main() {
         transactionsSeeded: inserted,
         customersSeeded: seededCustomers.length,
         runbooksSeeded: RUNBOOKS.length,
+        embeddingSignature: runbookEmbeddings.signature,
       },
     },
   });

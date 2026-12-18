@@ -1,8 +1,18 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import {
+  buildDeterministicEmbedding,
+  DETERMINISTIC_EMBEDDING_SIGNATURE,
+  EMBEDDING_DIMENSION,
+  generateConfiguredEmbeddings,
+  getEmbeddingSignature,
+  resolveEmbeddingConfig,
+} from "./embedding.util.js";
 import { LlmService, resolveLlmConfig } from "./llm.service.js";
 import { type LlmChatMessage } from "./llm.types.js";
 import { AGENT_OPENAI_TOOLS } from "../agents/agent-tools.definitions.js";
+
+import type OpenAI from "openai";
 
 describe("LlmService", () => {
   const originalEnv = {
@@ -10,6 +20,7 @@ describe("LlmService", () => {
     LLM_BASE_URL: process.env.LLM_BASE_URL,
     LLM_API_KEY: process.env.LLM_API_KEY,
     LLM_MODEL: process.env.LLM_MODEL,
+    LLM_EMBEDDING_MODEL: process.env.LLM_EMBEDDING_MODEL,
   };
 
   afterEach(() => {
@@ -243,7 +254,142 @@ describe("LlmService", () => {
     const fromFallback = await service.generateEmbedding("3ds timeout");
     expect(fromFallback).toHaveLength(1536);
     expect(embedSpy).toHaveBeenCalledTimes(2);
+  });
 
+  it("keeps resolveEmbeddingConfig and embedding signature aligned with resolveLlmConfig", () => {
+    const demoCfg = resolveEmbeddingConfig({ LLM_MODE: "demo", LLM_EMBEDDING_MODEL: "text-embedding-004" });
+    expect(demoCfg.mode).toBe("demo");
+    expect(demoCfg.embeddingModel).toBeUndefined();
+    expect(getEmbeddingSignature(demoCfg)).toBe(DETERMINISTIC_EMBEDDING_SIGNATURE);
+
+    const noEmbedCfg = resolveEmbeddingConfig({
+      LLM_MODE: "openai_compatible",
+      LLM_BASE_URL: "https://api.openai.com/v1/",
+      LLM_MODEL: "gpt-4o-mini",
+    });
+    expect(noEmbedCfg.mode).toBe("openai_compatible");
+    expect(noEmbedCfg.embeddingModel).toBeUndefined();
+    expect(getEmbeddingSignature(noEmbedCfg)).toBe(DETERMINISTIC_EMBEDDING_SIGNATURE);
+
+    const extCfgA = resolveEmbeddingConfig({
+      LLM_MODE: "openai_compatible",
+      LLM_BASE_URL: "https://generativelanguage.googleapis.com/v1beta/openai/",
+      LLM_MODEL: "gemini-2.5-flash",
+      LLM_EMBEDDING_MODEL: "text-embedding-004",
+    });
+    const extCfgB = resolveEmbeddingConfig({
+      LLM_MODE: "openai_compatible",
+      LLM_BASE_URL: "https://generativelanguage.googleapis.com/v1beta/openai",
+      LLM_MODEL: "gemini-2.5-flash",
+      LLM_EMBEDDING_MODEL: "text-embedding-004",
+    });
+    expect(getEmbeddingSignature(extCfgA)).toBe(getEmbeddingSignature(extCfgB));
+    expect(getEmbeddingSignature(extCfgA)).toBe(
+      `openai_compatible:https://generativelanguage.googleapis.com/v1beta/openai:text-embedding-004:${EMBEDDING_DIMENSION}`,
+    );
+  });
+
+  it("uses deterministic embeddings with zero external calls in demo mode", async () => {
+    process.env.LLM_MODE = "demo";
     delete process.env.LLM_EMBEDDING_MODEL;
+
+    const service = new LlmService();
+    expect(service.isExternalEmbeddingEnabled()).toBe(false);
+    expect(service.getEmbeddingSignature()).toBe(DETERMINISTIC_EMBEDDING_SIGNATURE);
+
+    const single = await service.generateEmbeddingWithMeta("3ds_challenge_timeout");
+    expect(single.usedExternal).toBe(false);
+    expect(single.signature).toBe(DETERMINISTIC_EMBEDDING_SIGNATURE);
+    expect(single.vector).toEqual(buildDeterministicEmbedding("3ds_challenge_timeout"));
+
+    const batch = await service.generateEmbeddings(["chunk a", "chunk b"]);
+    expect(batch.usedExternal).toBe(false);
+    expect(batch.signature).toBe(DETERMINISTIC_EMBEDDING_SIGNATURE);
+    expect(batch.vectors).toEqual([buildDeterministicEmbedding("chunk a"), buildDeterministicEmbedding("chunk b")]);
+  });
+
+  it("orders batch external embeddings by index and falls back cleanly on invalid dimensions or errors", async () => {
+    process.env.LLM_MODE = "openai_compatible";
+    process.env.LLM_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/";
+    process.env.LLM_API_KEY = "test-key";
+    process.env.LLM_MODEL = "gemini-2.5-flash";
+    process.env.LLM_EMBEDDING_MODEL = "text-embedding-004";
+
+    const service = new LlmService();
+    expect(service.isExternalEmbeddingEnabled()).toBe(true);
+
+    const internal = service as unknown as {
+      openaiClient: { embeddings: { create: (...args: unknown[]) => Promise<unknown> } };
+    };
+    const vec0 = new Array<number>(EMBEDDING_DIMENSION).fill(0.11);
+    const vec1 = new Array<number>(EMBEDDING_DIMENSION).fill(0.22);
+
+    const embedSpy = vi
+      .spyOn(internal.openaiClient.embeddings, "create")
+      .mockResolvedValueOnce({
+        data: [
+          { index: 1, embedding: vec1 },
+          { index: 0, embedding: vec0 },
+        ],
+      })
+      .mockResolvedValueOnce({
+        data: [
+          { index: 0, embedding: new Array<number>(512).fill(0.1) },
+          { index: 1, embedding: vec1 },
+        ],
+      })
+      .mockRejectedValueOnce(new Error("503 Service Unavailable"));
+
+    const ordered = await service.generateEmbeddings(["first", "second"]);
+    expect(ordered.usedExternal).toBe(true);
+    expect(ordered.signature).toBe(service.getEmbeddingSignature());
+    expect(ordered.vectors).toEqual([vec0, vec1]);
+
+    const badDim = await service.generateEmbeddings(["first", "second"]);
+    expect(badDim.usedExternal).toBe(false);
+    expect(badDim.signature).toBe(DETERMINISTIC_EMBEDDING_SIGNATURE);
+    expect(badDim.vectors).toEqual([buildDeterministicEmbedding("first"), buildDeterministicEmbedding("second")]);
+
+    const onError = await service.generateEmbeddings(["first", "second"]);
+    expect(onError.usedExternal).toBe(false);
+    expect(onError.signature).toBe(DETERMINISTIC_EMBEDDING_SIGNATURE);
+    expect(onError.vectors).toEqual([buildDeterministicEmbedding("first"), buildDeterministicEmbedding("second")]);
+
+    expect(embedSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it("shares batch embedding generation logic for seed scripts via generateConfiguredEmbeddings", async () => {
+    const extVec0 = new Array<number>(EMBEDDING_DIMENSION).fill(0.31);
+    const extVec1 = new Array<number>(EMBEDDING_DIMENSION).fill(0.42);
+    const fakeCreate = vi.fn().mockResolvedValue({
+      data: [
+        { index: 0, embedding: extVec0 },
+        { index: 1, embedding: extVec1 },
+      ],
+    });
+    const fakeClient = { embeddings: { create: fakeCreate } } as unknown as OpenAI;
+    const config = resolveEmbeddingConfig({
+      LLM_MODE: "openai_compatible",
+      LLM_BASE_URL: "https://api.openai.com/v1",
+      LLM_API_KEY: "sk-test",
+      LLM_MODEL: "gpt-4o-mini",
+      LLM_EMBEDDING_MODEL: "text-embedding-3-small",
+    });
+
+    const result = await generateConfiguredEmbeddings(["runbook 1", "runbook 2"], {
+      config,
+      client: fakeClient,
+    });
+
+    expect(result.usedExternal).toBe(true);
+    expect(result.signature).toBe(
+      `openai_compatible:https://api.openai.com/v1:text-embedding-3-small:${EMBEDDING_DIMENSION}`,
+    );
+    expect(result.vectors).toEqual([extVec0, extVec1]);
+    expect(fakeCreate).toHaveBeenCalledWith({
+      model: "text-embedding-3-small",
+      input: ["runbook 1", "runbook 2"],
+      dimensions: EMBEDDING_DIMENSION,
+    });
   });
 });

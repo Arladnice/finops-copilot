@@ -7,12 +7,17 @@ import {
   type ToolName,
   toolNameSchema,
 } from "@finops/shared";
-import { BadRequestException, Injectable } from "@nestjs/common";
+import { BadRequestException, Injectable, Logger, Optional } from "@nestjs/common";
 
 import { AnalyticsService } from "../analytics/analytics.service.js";
-import { toPgVectorLiteral } from "../llm/embedding.util.js";
+import {
+  buildDeterministicEmbedding,
+  formatRunbookChunkForEmbedding,
+  toPgVectorLiteral,
+} from "../llm/embedding.util.js";
 import { LlmService } from "../llm/llm.service.js";
 import { PrismaService } from "../prisma/prisma.service.js";
+import { RedisService } from "../redis/redis.service.js";
 
 interface RevenueGroupRawRow {
   group_key: string;
@@ -29,6 +34,24 @@ interface RunbookSearchRawRow {
   vector_score: number;
   fts_score: number;
   rrf_score: number;
+}
+
+interface RunbookChunkAlignmentRow {
+  id: string;
+  title: string;
+  content: string;
+  missing_embedding: boolean;
+}
+
+interface RunbookDistanceProbeRow {
+  distance: number | null;
+}
+
+const RUNBOOK_SIGNATURE_CACHE_TTL_SEC = 30 * 24 * 60 * 60;
+const DETERMINISTIC_MATCH_MAX_DISTANCE = 0.001;
+
+export function runbookEmbeddingSignatureKey(workspaceId: string): string {
+  return `rag:runbook-embedding-signature:${workspaceId}`;
 }
 
 export interface ToolExecutionResult {
@@ -79,10 +102,15 @@ export function normalizeEmitWidgetArgs(rawArgs: unknown): unknown {
 
 @Injectable()
 export class AgentsToolsService {
+  private readonly logger = new Logger(AgentsToolsService.name);
+  private readonly alignedWorkspaceSignatures = new Map<string, string>();
+  private readonly alignmentInFlight = new Map<string, Promise<boolean>>();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly analyticsService: AnalyticsService,
     private readonly llmService: LlmService,
+    @Optional() private readonly redis?: RedisService,
   ) {}
 
   async executeTool(workspaceId: string, rawToolName: string, rawArgs: unknown): Promise<ToolExecutionResult> {
@@ -176,8 +204,163 @@ export class AgentsToolsService {
     };
   }
 
+  async ensureRunbookEmbeddingsAligned(workspaceId: string): Promise<boolean> {
+    const activeSignature = this.llmService.getEmbeddingSignature();
+    if (this.alignedWorkspaceSignatures.get(workspaceId) === activeSignature) {
+      return true;
+    }
+
+    const inFlight = this.alignmentInFlight.get(workspaceId);
+    if (inFlight) {
+      return inFlight;
+    }
+
+    const task = this.alignWorkspaceRunbooks(
+      workspaceId,
+      activeSignature,
+      this.llmService.isExternalEmbeddingEnabled(),
+    ).finally(() => {
+      this.alignmentInFlight.delete(workspaceId);
+    });
+    this.alignmentInFlight.set(workspaceId, task);
+    return task;
+  }
+
+  private async alignWorkspaceRunbooks(
+    workspaceId: string,
+    activeSignature: string,
+    externalEnabled: boolean,
+  ): Promise<boolean> {
+    const cacheKey = runbookEmbeddingSignatureKey(workspaceId);
+    const cachedSignature = await this.readCachedSignature(cacheKey);
+    if (cachedSignature === activeSignature) {
+      this.alignedWorkspaceSignatures.set(workspaceId, activeSignature);
+      return true;
+    }
+
+    try {
+      const chunks = await this.prisma.$queryRaw<RunbookChunkAlignmentRow[]>`
+        SELECT id, title, content, (embedding IS NULL) AS missing_embedding
+        FROM "RunbookChunk"
+        WHERE "workspaceId" = ${workspaceId}
+        ORDER BY "createdAt" ASC, id ASC
+      `;
+
+      if (chunks.length === 0) {
+        return true;
+      }
+
+      if (!externalEnabled) {
+        const hasMissingEmbedding = chunks.some((chunk) => chunk.missing_embedding);
+        if (!hasMissingEmbedding && cachedSignature === null) {
+          const sample = chunks[0];
+          if (sample && (await this.isChunkDeterministicAligned(sample))) {
+            this.alignedWorkspaceSignatures.set(workspaceId, activeSignature);
+            await this.writeCachedSignature(cacheKey, activeSignature);
+            return true;
+          }
+        }
+
+        for (const chunk of chunks) {
+          const vector = buildDeterministicEmbedding(formatRunbookChunkForEmbedding(chunk.title, chunk.content));
+          const vectorLiteral = toPgVectorLiteral(vector);
+          await this.prisma.$executeRaw`
+            UPDATE "RunbookChunk"
+            SET embedding = ${vectorLiteral}::vector
+            WHERE id = ${chunk.id} AND "workspaceId" = ${workspaceId}
+          `;
+        }
+
+        this.alignedWorkspaceSignatures.set(workspaceId, activeSignature);
+        await this.writeCachedSignature(cacheKey, activeSignature);
+        this.logger.log(
+          `Re-embedded ${chunks.length} runbook chunk(s) for workspace ${workspaceId} using ${activeSignature}.`,
+        );
+        return true;
+      }
+
+      const texts = chunks.map((chunk) => formatRunbookChunkForEmbedding(chunk.title, chunk.content));
+      const embeddingResult = await this.llmService.generateEmbeddings(texts);
+      if (!embeddingResult.usedExternal || embeddingResult.vectors.length !== chunks.length) {
+        this.logger.warn(
+          `Skipping RunbookChunk re-embedding for workspace ${workspaceId}: external embedding provider (${activeSignature}) unavailable; falling back safely.`,
+        );
+        return false;
+      }
+
+      for (let i = 0; i < chunks.length; i += 1) {
+        const chunk = chunks[i];
+        const vector = embeddingResult.vectors[i];
+        if (!chunk || !vector) {
+          continue;
+        }
+        const vectorLiteral = toPgVectorLiteral(vector);
+        await this.prisma.$executeRaw`
+          UPDATE "RunbookChunk"
+          SET embedding = ${vectorLiteral}::vector
+          WHERE id = ${chunk.id} AND "workspaceId" = ${workspaceId}
+        `;
+      }
+
+      this.alignedWorkspaceSignatures.set(workspaceId, activeSignature);
+      await this.writeCachedSignature(cacheKey, activeSignature);
+      this.logger.log(
+        `Re-embedded ${chunks.length} runbook chunk(s) for workspace ${workspaceId} using ${activeSignature}.`,
+      );
+      return true;
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      this.logger.warn(
+        `Failed to align RunbookChunk embeddings for workspace ${workspaceId} (${reason}); continuing search safely.`,
+      );
+      return false;
+    }
+  }
+
+  private async isChunkDeterministicAligned(sample: RunbookChunkAlignmentRow): Promise<boolean> {
+    const expectedLiteral = toPgVectorLiteral(
+      buildDeterministicEmbedding(formatRunbookChunkForEmbedding(sample.title, sample.content)),
+    );
+    const rows = await this.prisma.$queryRaw<RunbookDistanceProbeRow[]>`
+      SELECT (embedding <=> ${expectedLiteral}::vector)::float8 AS distance
+      FROM "RunbookChunk"
+      WHERE id = ${sample.id}
+        AND embedding IS NOT NULL
+    `;
+    const distance = rows[0]?.distance;
+    return typeof distance === "number" && Number.isFinite(distance) && distance < DETERMINISTIC_MATCH_MAX_DISTANCE;
+  }
+
+  private async readCachedSignature(cacheKey: string): Promise<string | null> {
+    if (!this.redis) {
+      return null;
+    }
+    try {
+      return await this.redis.getString(cacheKey);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`Failed reading runbook embedding signature cache (${reason}).`);
+      return null;
+    }
+  }
+
+  private async writeCachedSignature(cacheKey: string, signature: string): Promise<void> {
+    if (!this.redis) {
+      return;
+    }
+    try {
+      await this.redis.setString(cacheKey, signature, RUNBOOK_SIGNATURE_CACHE_TTL_SEC);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`Failed writing runbook embedding signature cache (${reason}).`);
+    }
+  }
+
   private async searchRunbooks(workspaceId: string, query: string, limit: number): Promise<Record<string, unknown>> {
-    const embedding = await this.llmService.generateEmbedding(query);
+    const aligned = await this.ensureRunbookEmbeddingsAligned(workspaceId);
+    const embedding = aligned
+      ? (await this.llmService.generateEmbeddingWithMeta(query)).vector
+      : buildDeterministicEmbedding(query);
     const embeddingLiteral = toPgVectorLiteral(embedding);
 
     const rows = await this.prisma.$queryRaw<RunbookSearchRawRow[]>`
