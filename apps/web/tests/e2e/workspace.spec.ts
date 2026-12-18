@@ -37,13 +37,16 @@ test.describe("FinOps Copilot full workspace E2E @critical @regression", () => {
     await expect(copilotSection.getByText("Трассировка шагов")).toBeVisible();
     await expect(copilotSection.getByText("query_revenue_metrics").first()).toBeVisible();
     await expect(copilotSection.getByText("search_runbooks").first()).toBeVisible();
-    await expect(copilotSection.locator('svg[role="img"], table').first()).toBeVisible({ timeout: 10_000 });
+    await expect(copilotSection.locator('svg[role="group"], svg[role="img"], table').first()).toBeVisible({
+      timeout: 10_000,
+    });
     await expect(copilotSection.getByText("История запусков")).toBeVisible({ timeout: 10_000 });
 
     // 4. Switch role to VIEWER and verify RBAC read-only guard
     await page.getByRole("button", { name: "VIEWER", exact: true }).click();
     await expect(page.getByText(/имеет доступ только на чтение/i)).toBeVisible({ timeout: 10_000 });
     await expect(copilotSection.getByRole("button", { name: "Запустить расследование" })).toBeDisabled();
+    await expect(copilotSection.getByRole("button", { name: "Удалить запуск" })).toHaveCount(0);
     await expect(exportCsvButton).toBeDisabled();
     await expect(page.getByText(/Журнал аудита доступен только для ролей OWNER и ANALYST/i)).toBeVisible();
   });

@@ -54,6 +54,16 @@ export default defineConfig({
       use: { ...devices["Desktop Chrome"] },
       grep: /@regression/,
     },
+    {
+      name: "mobile",
+      use: {
+        ...devices["Desktop Chrome"],
+        viewport: { width: 390, height: 844 },
+        isMobile: true,
+        hasTouch: true,
+      },
+      grep: /@mobile/,
+    },
   ],
 
   ...(shouldSkipWebServer
