@@ -54,6 +54,8 @@ async function bootstrap() {
     SwaggerModule.setup("api/docs", app, swaggerDocument);
   }
 
+  app.enableShutdownHooks();
+
   await app.listen(env.port, "0.0.0.0");
   console.info(`[api] FinOps Copilot API listening on http://localhost:${env.port}/api`);
   if (env.enableSwagger) {

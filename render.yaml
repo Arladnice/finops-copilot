@@ -31,3 +31,5 @@ services:
         sync: false
       - key: LLM_DAILY_LIMIT_PER_IP
         value: "5"
+      - key: ENABLE_SWAGGER
+        value: "true"

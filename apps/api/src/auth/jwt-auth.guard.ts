@@ -38,18 +38,11 @@ export class JwtAuthGuard implements CanActivate {
 
   private extractToken(request: AuthenticatedRequest): string | null {
     const authHeader = request.headers.authorization;
-    if (typeof authHeader === "string" && authHeader.startsWith("Bearer ")) {
-      const token = authHeader.slice(7).trim();
-      if (token.length > 0) {
-        return token;
-      }
+    if (typeof authHeader !== "string") {
+      return null;
     }
 
-    const queryToken = request.query.access_token;
-    if (typeof queryToken === "string" && queryToken.trim().length > 0) {
-      return queryToken.trim();
-    }
-
-    return null;
+    const match = /^Bearer\s+(\S+)$/i.exec(authHeader.trim());
+    return match?.[1] ?? null;
   }
 }
