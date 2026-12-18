@@ -1,6 +1,6 @@
 "use client";
 
-import { type KeyboardEvent, useId, useState } from "react";
+import { type KeyboardEvent, useId, useRef, useState } from "react";
 
 export interface ChartSeriesPoint {
   label: string;
@@ -124,8 +124,22 @@ export function AnalyticsChart({
   accentColor = "sky",
 }: AnalyticsChartProps) {
   const gradientId = useId();
+  const pointRefs = useRef<Array<SVGRectElement | null>>([]);
+  const [prevSeries, setPrevSeries] = useState(series);
+  const [prevChartType, setPrevChartType] = useState(chartType);
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+  const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
+  const [rovingIndex, setRovingIndex] = useState(0);
+
+  if (prevSeries !== series || prevChartType !== chartType) {
+    setPrevSeries(series);
+    setPrevChartType(chartType);
+    setHoveredIndex(null);
+    setSelectedIndex(null);
+    setFocusedIndex(null);
+    setRovingIndex(0);
+  }
 
   if (series.length === 0) {
     return (
@@ -138,6 +152,7 @@ export function AnalyticsChart({
   const width = 640;
   const geometry = buildChartGeometry(series, width, height);
   const palette = ACCENT_PALETTE[accentColor];
+  const safeRovingIndex = Math.min(Math.max(rovingIndex, 0), series.length - 1);
   const activeIndex = hoveredIndex ?? selectedIndex;
   const activeCoord = activeIndex !== null ? (geometry.coordinates[activeIndex] ?? null) : null;
   const barWidth = Math.max(8, Math.min(36, (geometry.innerWidth / series.length) * 0.62));
@@ -150,13 +165,42 @@ export function AnalyticsChart({
   ];
 
   const handleToggleSelect = (idx: number) => {
+    setRovingIndex(idx);
     setSelectedIndex((prev) => (prev === idx ? null : idx));
+  };
+
+  const focusPointAt = (nextIndex: number) => {
+    const clamped = Math.max(0, Math.min(series.length - 1, nextIndex));
+    setRovingIndex(clamped);
+    setSelectedIndex(clamped);
+    setFocusedIndex(clamped);
+    pointRefs.current[clamped]?.focus();
   };
 
   const handlePointKeyDown = (event: KeyboardEvent<SVGRectElement>, idx: number) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       handleToggleSelect(idx);
+      return;
+    }
+    if (event.key === "ArrowRight") {
+      event.preventDefault();
+      focusPointAt(idx + 1);
+      return;
+    }
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      focusPointAt(idx - 1);
+      return;
+    }
+    if (event.key === "Home") {
+      event.preventDefault();
+      focusPointAt(0);
+      return;
+    }
+    if (event.key === "End") {
+      event.preventDefault();
+      focusPointAt(series.length - 1);
     }
   };
 
@@ -168,7 +212,7 @@ export function AnalyticsChart({
         <svg
           viewBox={`0 0 ${width} ${height}`}
           className="h-auto w-full select-none"
-          role="img"
+          role="group"
           aria-label={title ?? "График"}
           onMouseLeave={() => setHoveredIndex(null)}
         >
@@ -217,8 +261,34 @@ export function AnalyticsChart({
               <path d={geometry.linePath} fill="none" stroke={palette.stroke} strokeWidth="2.5" strokeLinecap="round" />
               {geometry.coordinates.map((c, idx) => {
                 const isActive = activeIndex === idx;
+                const isFocused = focusedIndex === idx;
                 return (
                   <g key={`${c.point.label}-${c.x.toFixed(1)}`}>
+                    {isFocused ? (
+                      <>
+                        <line
+                          x1={c.x}
+                          y1={geometry.padTop}
+                          x2={c.x}
+                          y2={geometry.padTop + geometry.innerHeight}
+                          stroke="#38bdf8"
+                          strokeOpacity={0.55}
+                          strokeWidth={1.5}
+                          strokeDasharray="3 2"
+                          pointerEvents="none"
+                        />
+                        <circle
+                          data-testid="chart-focus-indicator"
+                          cx={c.x}
+                          cy={c.y}
+                          r={8}
+                          fill="none"
+                          stroke="#f8fafc"
+                          strokeWidth={2}
+                          pointerEvents="none"
+                        />
+                      </>
+                    ) : null}
                     <circle
                       cx={c.x}
                       cy={c.y}
@@ -228,19 +298,30 @@ export function AnalyticsChart({
                       strokeWidth={isActive ? 2 : 0}
                     />
                     <rect
+                      ref={(node) => {
+                        pointRefs.current[idx] = node;
+                      }}
                       x={c.x - Math.max(10, geometry.innerWidth / Math.max(series.length - 1, 1) / 2)}
                       y={geometry.padTop}
                       width={Math.max(20, geometry.innerWidth / Math.max(series.length - 1, 1))}
                       height={geometry.innerHeight}
                       fill="transparent"
-                      tabIndex={0}
+                      tabIndex={idx === safeRovingIndex ? 0 : -1}
                       role="button"
+                      aria-pressed={selectedIndex === idx}
                       aria-label={`${c.point.label}: ${valueFormatter(c.point.value)}`}
-                      className="cursor-pointer outline-none"
+                      className="cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-300"
                       onMouseEnter={() => setHoveredIndex(idx)}
                       onClick={() => handleToggleSelect(idx)}
-                      onFocus={() => setSelectedIndex(idx)}
-                      onBlur={() => setSelectedIndex((prev) => (prev === idx ? null : prev))}
+                      onFocus={() => {
+                        setRovingIndex(idx);
+                        setSelectedIndex(idx);
+                        setFocusedIndex(idx);
+                      }}
+                      onBlur={() => {
+                        setFocusedIndex((prev) => (prev === idx ? null : prev));
+                        setSelectedIndex((prev) => (prev === idx ? null : prev));
+                      }}
                       onKeyDown={(e) => handlePointKeyDown(e, idx)}
                     />
                   </g>
@@ -255,21 +336,33 @@ export function AnalyticsChart({
               const barHeight = Math.max(2, (c.point.value / geometry.safeMax) * geometry.innerHeight);
               const barY = geometry.padTop + geometry.innerHeight - barHeight;
               const isActive = activeIndex === idx;
+              const isFocused = focusedIndex === idx;
               return (
                 <g key={`${c.point.label}-${c.x.toFixed(1)}`} onMouseEnter={() => setHoveredIndex(idx)}>
                   <rect
+                    ref={(node) => {
+                      pointRefs.current[idx] = node;
+                    }}
                     x={slotX}
                     y={geometry.padTop}
                     width={slotWidth}
                     height={geometry.innerHeight}
                     fill="transparent"
-                    tabIndex={0}
+                    tabIndex={idx === safeRovingIndex ? 0 : -1}
                     role="button"
+                    aria-pressed={selectedIndex === idx}
                     aria-label={`${c.point.label}: ${valueFormatter(c.point.value)}`}
-                    className="cursor-pointer outline-none"
+                    className="cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-300"
                     onClick={() => handleToggleSelect(idx)}
-                    onFocus={() => setSelectedIndex(idx)}
-                    onBlur={() => setSelectedIndex((prev) => (prev === idx ? null : prev))}
+                    onFocus={() => {
+                      setRovingIndex(idx);
+                      setSelectedIndex(idx);
+                      setFocusedIndex(idx);
+                    }}
+                    onBlur={() => {
+                      setFocusedIndex((prev) => (prev === idx ? null : prev));
+                      setSelectedIndex((prev) => (prev === idx ? null : prev));
+                    }}
                     onKeyDown={(e) => handlePointKeyDown(e, idx)}
                   />
                   <rect
@@ -282,6 +375,20 @@ export function AnalyticsChart({
                     opacity={isActive ? 1 : 0.8}
                     pointerEvents="none"
                   />
+                  {isFocused ? (
+                    <rect
+                      data-testid="chart-focus-indicator"
+                      x={barX - 2}
+                      y={barY - 2}
+                      width={barWidth + 4}
+                      height={barHeight + 4}
+                      rx={5}
+                      fill="none"
+                      stroke="#f8fafc"
+                      strokeWidth={2}
+                      pointerEvents="none"
+                    />
+                  ) : null}
                 </g>
               );
             })
