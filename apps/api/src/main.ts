@@ -10,6 +10,7 @@ import { type NextFunction, type Request, type Response } from "express";
 import { AppModule } from "./app.module.js";
 import { getApiEnv, loadMonorepoEnv, parseCorsOrigins } from "./common/env.js";
 import { GlobalHttpExceptionFilter } from "./common/http-exception.filter.js";
+import { createSecurityHeadersMiddleware } from "./common/security-headers.js";
 
 loadMonorepoEnv();
 
@@ -17,7 +18,10 @@ async function bootstrap() {
   const env = getApiEnv();
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
 
+  app.disable("x-powered-by");
   app.getHttpAdapter().getInstance().set("trust proxy", 1);
+
+  app.use(createSecurityHeadersMiddleware());
 
   app.use((req: Request, res: Response, next: NextFunction) => {
     const incoming = req.header("x-request-id")?.trim();

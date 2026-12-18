@@ -44,7 +44,7 @@ export class ExportsController {
   }
 
   @Get(":jobId")
-  @Roles("OWNER", "ANALYST", "VIEWER")
+  @Roles("OWNER", "ANALYST")
   @ApiOperation({ summary: "Get BullMQ CSV export job status and progress" })
   async getExportStatus(
     @Param("workspaceId", ParseUUIDPipe) workspaceId: string,
@@ -54,7 +54,7 @@ export class ExportsController {
   }
 
   @Get(":jobId/download")
-  @Roles("OWNER", "ANALYST", "VIEWER")
+  @Roles("OWNER", "ANALYST")
   @ApiOperation({ summary: "Download completed CSV export file" })
   async downloadExport(
     @Param("workspaceId", ParseUUIDPipe) workspaceId: string,
